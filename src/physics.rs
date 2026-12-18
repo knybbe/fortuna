@@ -22,8 +22,8 @@ pub const E_NAIL: f32 = 0.68;
 pub const E_WALL: f32 = 0.58;
 pub const E_MARBLE: f32 = 0.82;
 /// Reference launch speeds (cm/s) at the reference slope.
-pub const V_MIN: f32 = 88.0;
-pub const V_MAX: f32 = 178.0;
+pub const V_MIN: f32 = 96.0;
+pub const V_MAX: f32 = 168.0;
 
 /// Selectable board tilts (v0.1.1): Gentle, Normal (default), Steep, in degrees.
 /// A real Fortuna sits on a small peg, so a few degrees.
@@ -759,15 +759,12 @@ impl TurnSim {
             let my = self.marbles[i].y;
             let speed = self.marbles[i].vx.hypot(self.marbles[i].vy);
 
-            // A. Weak shot in shooter lane returning back to resting stick spot (13.2, 7.5)
+            // A. Weak shot that never left the ramp: roll back to the stick and let the player shoot again
             if mx > DIVIDER_X
                 && my <= LAUNCH_Y
                 && self.marbles[i].vy <= 0.0
-                && (!cleared_ramp || self.extra_balls_awarded < MAX_EXTRA_BALLS_PER_TURN)
+                && !cleared_ramp
             {
-                if cleared_ramp {
-                    self.extra_balls_awarded += 1;
-                }
                 self.marbles[i].x = LAUNCH_X;
                 self.marbles[i].y = LAUNCH_Y;
                 self.marbles[i].vx = 0.0;
@@ -778,7 +775,8 @@ impl TurnSim {
             }
 
             // B. Bottom trough spend check (marble crossed below y = 4.2 in playfield x < 11.4)
-            if mx < DIVIDER_X && my < SPENT_Y_LINE {
+            // A ball that cleared the ramp and later dropped back down the lane is also spent
+            if (mx < DIVIDER_X && my < SPENT_Y_LINE) || (cleared_ramp && mx > DIVIDER_X && my <= LAUNCH_Y) {
                 // Adjust score if this marble was previously settled in a nail pen and got knocked into the trough!
                 if prev_pen_score != 0 {
                     self.score -= prev_pen_score;
