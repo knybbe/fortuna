@@ -419,7 +419,7 @@ impl BoardRenderer {
         build_shooting_stick_mesh(&mut self.dynamic_builder, pull_power, sim.stick_recoil);
         for m in &sim.marbles {
             let z = match m.state {
-                MarbleState::LockedInHole { .. } => 0.44,
+                MarbleState::LockedInHole { .. } => crate::physics::HOLE_MARBLE_Z,
                 MarbleState::InTrough { .. } => 0.58,
                 _ => MARBLE_R,
             };

@@ -21,6 +21,8 @@ pub const ROLL_FRIC: f32 = 6.5;
 pub const E_NAIL: f32 = 0.68;
 pub const E_WALL: f32 = 0.58;
 pub const E_MARBLE: f32 = 0.82;
+/// Centre height of a marble resting recessed in a hole (matches the renderer).
+pub const HOLE_MARBLE_Z: f32 = 0.44;
 /// Reference launch speeds (cm/s) at the reference slope.
 pub const V_MIN: f32 = 96.0;
 pub const V_MAX: f32 = 168.0;
@@ -582,121 +584,109 @@ impl TurnSim {
         }
     }
 
+    /// Horizontal contact distance between a rolling marble (centre at z = MARBLE_R) and a marble
+    /// recessed in a hole (centre at z = HOLE_MARBLE_Z): the spheres touch before their 2D centres are 2R apart.
+    pub fn hole_contact_dist() -> f32 {
+        let dz = MARBLE_R - HOLE_MARBLE_Z;
+        ((MARBLE_R * 2.0) * (MARBLE_R * 2.0) - dz * dz).sqrt()
+    }
+
     fn collide_marbles(&mut self, events: &mut Vec<PhysicsEvent>) {
         let len = self.marbles.len();
         let min_d = MARBLE_R * 2.0;
-        let min_d2 = min_d * min_d;
+        let hole_d = Self::hole_contact_dist();
 
-        for i in 0..len {
-            for j in (i + 1)..len {
-                let state_i = self.marbles[i].state;
-                let state_j = self.marbles[j].state;
-
-                // Handle Active skimming over a LockedInHole marble (subtle rim deflection, cannot dislodge)
-                if let (MarbleState::Active { .. }, MarbleState::LockedInHole { .. })
-                | (MarbleState::LockedInHole { .. }, MarbleState::Active { .. }) =
-                    (state_i, state_j)
-                {
-                    let (act_idx, hole_m_idx) = if matches!(state_i, MarbleState::Active { .. }) {
-                        (i, j)
-                    } else {
-                        (j, i)
-                    };
-                    let hx = self.marbles[hole_m_idx].x;
-                    let hy = self.marbles[hole_m_idx].y;
-                    let dx = self.marbles[act_idx].x - hx;
-                    let dy = self.marbles[act_idx].y - hy;
-                    let rim_r = MARBLE_R * 1.25;
-                    let d2 = dx * dx + dy * dy;
-                    if d2 < rim_r * rim_r && d2 > 1e-6 {
-                        let dist = d2.sqrt();
-                        let nx = dx / dist;
-                        let ny = dy / dist;
-                        let vn = self.marbles[act_idx].vx * nx + self.marbles[act_idx].vy * ny;
-                        if vn < -6.0 {
-                            // Light glance off the crown of the recessed marble
-                            self.marbles[act_idx].vx -= 0.42 * vn * nx;
-                            self.marbles[act_idx].vy -= 0.42 * vn * ny;
-                        }
+        // Several relaxation passes so chains of contacts (ball against a pen ball against another)
+        // are fully separated within the substep. Impulses are only applied on the first pass.
+        for pass in 0..4 {
+            let mut any_overlap = false;
+            for i in 0..len {
+                for j in (i + 1)..len {
+                    let state_i = self.marbles[i].state;
+                    let state_j = self.marbles[j].state;
+                    let act_i = matches!(state_i, MarbleState::Active { .. });
+                    let act_j = matches!(state_j, MarbleState::Active { .. });
+                    if !act_i && !act_j {
+                        continue;
                     }
-                    continue;
-                }
-
-                // Active vs Active OR Active vs SettledInPen
-                let i_movable = matches!(
-                    state_i,
-                    MarbleState::Active { .. } | MarbleState::SettledInPen { .. }
-                );
-                let j_movable = matches!(
-                    state_j,
-                    MarbleState::Active { .. } | MarbleState::SettledInPen { .. }
-                );
-                let any_active = matches!(state_i, MarbleState::Active { .. })
-                    || matches!(state_j, MarbleState::Active { .. });
-                if !(i_movable && j_movable && any_active) {
-                    continue;
-                }
-
-                let dx = self.marbles[j].x - self.marbles[i].x;
-                let dy = self.marbles[j].y - self.marbles[i].y;
-                let d2 = dx * dx + dy * dy;
-                if d2 < min_d2 {
-                    let dist = d2.sqrt();
-                    let (nx, ny) = if dist > 1e-5 {
-                        (dx / dist, dy / dist)
-                    } else {
-                        (1.0, 0.0)
+                    let solid = |st: MarbleState| {
+                        matches!(
+                            st,
+                            MarbleState::Active { .. }
+                                | MarbleState::SettledInPen { .. }
+                                | MarbleState::LockedInHole { .. }
+                        )
                     };
+                    if !solid(state_i) || !solid(state_j) {
+                        continue;
+                    }
+                    let in_hole_i = matches!(state_i, MarbleState::LockedInHole { .. });
+                    let in_hole_j = matches!(state_j, MarbleState::LockedInHole { .. });
+                    let contact = if in_hole_i || in_hole_j { hole_d } else { min_d };
 
-                    let overlap = min_d - dist;
-                    self.marbles[i].x -= nx * overlap * 0.5;
-                    self.marbles[i].y -= ny * overlap * 0.5;
-                    self.marbles[j].x += nx * overlap * 0.5;
-                    self.marbles[j].y += ny * overlap * 0.5;
+                    let dx = self.marbles[j].x - self.marbles[i].x;
+                    let dy = self.marbles[j].y - self.marbles[i].y;
+                    let d2 = dx * dx + dy * dy;
+                    if d2 >= contact * contact {
+                        continue;
+                    }
+                    any_overlap = true;
+                    let dist = d2.sqrt();
+                    let (nx, ny) = if dist > 1e-5 { (dx / dist, dy / dist) } else { (0.0, 1.0) };
+                    let overlap = contact - dist;
 
+                    // Relative normal velocity (j relative to i along n); negative = approaching
                     let rvx = self.marbles[j].vx - self.marbles[i].vx;
                     let rvy = self.marbles[j].vy - self.marbles[i].vy;
                     let rvn = rvx * nx + rvy * ny;
-                    if rvn < 0.0 {
-                        let approach = -rvn;
-                        let i_settled = matches!(state_i, MarbleState::SettledInPen { .. });
-                        let j_settled = matches!(state_j, MarbleState::SettledInPen { .. });
-                        let e_eff = if approach < 8.0 { 0.0 } else { E_MARBLE };
+                    let approach = (-rvn).max(0.0);
 
-                        if (i_settled || j_settled) && approach <= 14.0 {
-                            // Resting/gentle contact against a settled pen marble: support without waking it
-                            if i_settled {
-                                self.marbles[i].x -= nx * overlap * 0.5; // undo half-split: push active j fully out
-                                self.marbles[i].y -= ny * overlap * 0.5;
-                                self.marbles[j].x += nx * overlap * 0.5;
-                                self.marbles[j].y += ny * overlap * 0.5;
-                                self.marbles[j].vx -= (1.0 + e_eff) * rvn * nx;
-                                self.marbles[j].vy -= (1.0 + e_eff) * rvn * ny;
-                                self.marbles[j].vx *= 0.90;
-                                self.marbles[j].vy *= 0.90;
-                            } else {
-                                self.marbles[j].x += nx * overlap * 0.5;
-                                self.marbles[j].y += ny * overlap * 0.5;
-                                self.marbles[i].x -= nx * overlap * 0.5;
-                                self.marbles[i].y -= ny * overlap * 0.5;
-                                self.marbles[i].vx += (1.0 + e_eff) * rvn * nx;
-                                self.marbles[i].vy += (1.0 + e_eff) * rvn * ny;
-                                self.marbles[i].vx *= 0.90;
-                                self.marbles[i].vy *= 0.90;
+                    let settled_i = matches!(state_i, MarbleState::SettledInPen { .. });
+                    let settled_j = matches!(state_j, MarbleState::SettledInPen { .. });
+                    // A hard hit (> 14 cm/s) knocks a pen marble loose; a hole marble never moves.
+                    let knock = pass == 0 && approach > 14.0 && (settled_i || settled_j);
+                    let static_i = in_hole_i || (settled_i && !knock);
+                    let static_j = in_hole_j || (settled_j && !knock);
+
+                    // Positional correction: static marbles are immovable, moving pairs split the overlap.
+                    let (wi, wj) = match (static_i, static_j) {
+                        (true, false) => (0.0, 1.0),
+                        (false, true) => (1.0, 0.0),
+                        _ => (0.5, 0.5),
+                    };
+                    let push = overlap + 1e-4;
+                    self.marbles[i].x -= nx * push * wi;
+                    self.marbles[i].y -= ny * push * wi;
+                    self.marbles[j].x += nx * push * wj;
+                    self.marbles[j].y += ny * push * wj;
+
+                    if pass != 0 || rvn >= 0.0 {
+                        continue;
+                    }
+                    let e_eff = if approach < 8.0 { 0.0 } else { E_MARBLE };
+                    if static_i || static_j {
+                        // Bounce the moving marble off an immovable one
+                        let (k, sign) = if static_i { (j, 1.0) } else { (i, -1.0) };
+                        let vn = (self.marbles[k].vx * nx + self.marbles[k].vy * ny) * sign;
+                        if vn < 0.0 {
+                            let e = if in_hole_i || in_hole_j { e_eff * 0.85 } else { e_eff };
+                            self.marbles[k].vx -= (1.0 + e) * vn * nx * sign;
+                            self.marbles[k].vy -= (1.0 + e) * vn * ny * sign;
+                            if approach <= 14.0 {
+                                self.marbles[k].vx *= 0.90;
+                                self.marbles[k].vy *= 0.90;
                             }
-                        } else {
-                            // Equal-mass collision with E_MARBLE = 0.82
-                            let imp = -(1.0 + e_eff) * rvn * 0.5;
-                            self.marbles[i].vx -= imp * nx;
-                            self.marbles[i].vy -= imp * ny;
-                            self.marbles[j].vx += imp * nx;
-                            self.marbles[j].vy += imp * ny;
-
-                            // Real impact (> 14 cm/s) wakes any SettledInPen marble so it can jiggle or be knocked out
+                        }
+                    } else {
+                        // Equal-mass collision with E_MARBLE = 0.82
+                        let imp = -(1.0 + e_eff) * rvn * 0.5;
+                        self.marbles[i].vx -= imp * nx;
+                        self.marbles[i].vy -= imp * ny;
+                        self.marbles[j].vx += imp * nx;
+                        self.marbles[j].vy += imp * ny;
+                        if knock {
                             for &k in &[i, j] {
-                                if let MarbleState::SettledInPen { pen_idx, score } =
-                                    self.marbles[k].state
-                                {
+                                if let MarbleState::SettledInPen { pen_idx, score } = self.marbles[k].state {
                                     self.marbles[k].state = MarbleState::Active {
                                         cleared_ramp: true,
                                         touched_square: false,
@@ -709,17 +699,17 @@ impl TurnSim {
                                 }
                             }
                         }
+                    }
 
-                        if approach > 10.0 {
-                            let mx = (self.marbles[i].x + self.marbles[j].x) * 0.5;
-                            let my = (self.marbles[i].y + self.marbles[j].y) * 0.5;
-                            events.push(PhysicsEvent::MarbleHit {
-                                pos: (mx, my),
-                                speed: approach,
-                            });
-                        }
+                    if approach > 10.0 {
+                        let mx = (self.marbles[i].x + self.marbles[j].x) * 0.5;
+                        let my = (self.marbles[i].y + self.marbles[j].y) * 0.5;
+                        events.push(PhysicsEvent::MarbleHit { pos: (mx, my), speed: approach });
                     }
                 }
+            }
+            if !any_overlap {
+                break;
             }
         }
     }
@@ -1747,5 +1737,112 @@ mod tests {
                 assert!(max_speed <= V_MAX * 1.02, "too fast at tilt {tilt}: {max_speed}");
             }
         }
+    }
+
+    fn active_at(x: f32, y: f32, vx: f32, vy: f32) -> Marble {
+        Marble {
+            x, y, vx, vy,
+            state: MarbleState::Active {
+                cleared_ramp: true, touched_square: false, touched_triangle: false,
+                prev_pen_idx: None, prev_pen_score: 0, rest_timer: 0.0, flight_time: 0.0,
+            },
+            spin_phase: 0.0,
+        }
+    }
+
+    fn contact_for(a: &Marble, b: &Marble) -> Option<f32> {
+        let solid = |m: &Marble| matches!(m.state, MarbleState::Active { .. } | MarbleState::SettledInPen { .. } | MarbleState::LockedInHole { .. });
+        if !solid(a) || !solid(b) { return None; }
+        if !matches!(a.state, MarbleState::Active { .. }) && !matches!(b.state, MarbleState::Active { .. }) { return None; }
+        let hole = matches!(a.state, MarbleState::LockedInHole { .. }) || matches!(b.state, MarbleState::LockedInHole { .. });
+        Some(if hole { TurnSim::hole_contact_dist() } else { MARBLE_R * 2.0 })
+    }
+
+    fn max_penetration(sim: &TurnSim) -> f32 {
+        let mut worst = 0.0_f32;
+        for i in 0..sim.marbles.len() {
+            for j in (i + 1)..sim.marbles.len() {
+                if let Some(c) = contact_for(&sim.marbles[i], &sim.marbles[j]) {
+                    let d = (sim.marbles[i].x - sim.marbles[j].x).hypot(sim.marbles[i].y - sim.marbles[j].y);
+                    worst = worst.max(c - d);
+                }
+            }
+        }
+        worst
+    }
+
+    /// Repro for "a moving ball passes through settled balls": a ball rolling straight into a marble
+    /// locked in a hole or settled in a pen, at every tilt, slow and fast.
+    #[test]
+    fn rolling_ball_never_passes_through_hole_or_pen_marble() {
+        for tilt in 0..3 {
+            for &speed in &[10.0_f32, 60.0, 160.0] {
+                for target in ["hole", "pen"] {
+                    let mut board = board_by_index(1);
+                    board.nails.clear();
+                    let (tx, ty, st) = if target == "hole" {
+                        let h = board.holes[3];
+                        board.pens.clear();
+                        board.holes.retain(|q| q.x == h.x && q.y == h.y);
+                        (h.x, h.y, MarbleState::LockedInHole { hole_idx: 0, score: h.score })
+                    } else {
+                        let p = board.pens[1];
+                        board.holes.clear();
+                        board.pens.retain(|q| q.x == p.x && q.y == p.y);
+                        (p.x, p.y, MarbleState::SettledInPen { pen_idx: 0, score: p.score })
+                    };
+                    let mut sim = TurnSim::new(board, 7 + tilt as u64);
+                    sim.tilt = tilt;
+                    sim.marbles.clear();
+                    sim.marbles.push(Marble { x: tx, y: ty, vx: 0.0, vy: 0.0, state: st, spin_phase: 0.0 });
+                    // Incoming from above-right, aimed at the target centre
+                    // Slow case starts just above contact so gravity can't build it into a hard hit
+                    let (ddx, ddy) = if speed < 14.0 { (0.55_f32, 1.62_f32) } else { (2.2_f32, 6.0_f32) };
+                    let len = ddx.hypot(ddy);
+                    sim.marbles.push(active_at(tx + ddx, ty + ddy, -ddx / len * speed, -ddy / len * speed));
+                    let mut ev = Vec::new();
+                    let mut worst = 0.0_f32;
+                    for _ in 0..(240 * 2) {
+                        sim.step_substep(&mut ev);
+                        worst = worst.max(max_penetration(&sim));
+                    }
+                    assert!(worst < 0.02, "{target} tilt {tilt} speed {speed}: penetration {worst} cm");
+                    if target == "hole" {
+                        let m = &sim.marbles[0];
+                        assert!(matches!(m.state, MarbleState::LockedInHole { .. }) && (m.x - tx).abs() < 1e-4 && (m.y - ty).abs() < 1e-4, "hole marble moved");
+                    } else if speed < 14.0 {
+                        let m = &sim.marbles[0];
+                        assert!((m.x - tx).hypot(m.y - ty) < 0.05, "gentle touch shoved the pen marble");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Many seeded full turns on every board and tilt: no two solid marbles ever overlap beyond 0.02 cm
+    /// at the end of any substep.
+    #[test]
+    fn seeded_turns_never_overlap_marbles() {
+        let mut worst = 0.0_f32;
+        for b in 0..crate::boards::BOARD_COUNT {
+            for tilt in 0..3 {
+                for seed in 0..6u64 {
+                    let mut sim = TurnSim::new(board_by_index(b), 1000 + seed * 17 + b as u64);
+                    sim.tilt = tilt;
+                    let mut ev = Vec::new();
+                    for shot in 0..10 {
+                        let p = 0.35 + ((seed as f32 * 0.13 + shot as f32 * 0.071) % 0.62);
+                        let mut guard = 0;
+                        while !sim.can_shoot() && guard < 240 * 40 { sim.step_substep(&mut ev); guard += 1; }
+                        if !sim.shoot(p, &mut ev) { break; }
+                        for _ in 0..(240 * 12) {
+                            sim.step_substep(&mut ev);
+                            worst = worst.max(max_penetration(&sim));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(worst < 0.02, "max marble penetration {worst} cm");
     }
 }
