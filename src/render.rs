@@ -456,7 +456,7 @@ impl BoardRenderer {
             .project_board(0.0, 50.0, 0.04)
             .unwrap_or(vec2(0.0, 100.0));
         let px_per_cm = ((p_bot.y - p_top.y).abs() / 40.0).clamp(4.5, 22.0);
-        let base_px = (px_per_cm * 1.18).clamp(10.5, 19.0);
+        let base_px = (px_per_cm * 1.32).clamp(12.5, 21.0);
 
         // 1. Hole score numerals printed cleanly right below each hole rim
         for h in &board.holes {
@@ -513,10 +513,12 @@ fn draw_board_numeral(
     halo: Color,
 ) {
     // 4-direction crisp contrast halo so numerals stay ultra-legible over wood grain & nails
-    for &(ox, oy) in &[(-1.0_f32, 0.0_f32), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
+    for &(ox, oy) in &[(-1.2_f32, 0.0_f32), (1.2, 0.0), (0.0, -1.2), (0.0, 1.2), (-0.9, -0.9), (0.9, 0.9), (-0.9, 0.9), (0.9, -0.9)] {
         draw_crisp_text_centered(font, text, x + ox, y + oy, size_px, halo);
     }
-    draw_crisp_text_centered(font, text, x, y, size_px, ink);
+    // Faux-bold: two passes offset by half a pixel for thicker strokes
+    draw_crisp_text_centered(font, text, x - 0.35, y, size_px, ink);
+    draw_crisp_text_centered(font, text, x + 0.35, y, size_px, ink);
 }
 
 pub fn draw_replay_loop_icon(cx: f32, cy: f32, r: f32, col: Color) {

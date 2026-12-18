@@ -1473,16 +1473,26 @@ pub fn draw_in_game_hud(
             t.fg,
         );
 
-        // Compact bottom status strip (22 px)
-        let strip_y = sh - 23.0;
+        // Bottom status bar: fills the band under the board with a high-contrast card
+        let board_bot = cam
+            .project_board(0.0, 0.0, 0.0)
+            .map(|p| p.y)
+            .unwrap_or(sh - 60.0)
+            .clamp(60.0, sh - 40.0);
+        let band = sh - board_bot;
+        let bar_h = (band - 16.0).clamp(36.0, 64.0);
+        let bar_y = board_bot + ((band - bar_h) * 0.5).max(4.0);
+        let bar = Rect::new(12.0, bar_y.min(sh - bar_h - 6.0), sw - 24.0, bar_h);
+        draw_rounded_box(bar, 14.0, t.card_bg, Some((1.5, t.card_border)));
         let strip_txt = format!("{} · {}", board.short_name, status_line);
+        let fs = if bar_h >= 50.0 { 17.0 } else { 14.5 };
         draw_crisp_text_centered(
             ctx.font,
             &strip_txt,
-            sw * 0.5,
-            strip_y + 11.0,
-            11.5,
-            t.muted_fg,
+            bar.x + bar.w * 0.5,
+            bar.y + bar.h * 0.5,
+            fs,
+            t.fg,
         );
 
         // Floating Skip AI button on phone portrait during AI turn (>= 44 px tall)
@@ -1603,16 +1613,32 @@ pub fn draw_in_game_hud(
         }
     }
 
-    // Floating 3D->2D Score & Bonus Popups
+    // Floating 3D->2D Score & Bonus Popups, stacked so concurrent popups never overlap
+    let mut placed: Vec<Rect> = Vec::new();
     for pop in popups {
         if let Some(sp) = cam.project_board(pop.board_pos.0, pop.board_pos.1, 1.3) {
             let frac = (pop.age / pop.ttl).clamp(0.0, 1.0);
             let alpha = ((1.0 - frac * frac) * 250.0).clamp(0.0, 255.0) as u8;
-            let rise = if ctx.reduced_motion { 0.0 } else { frac * 28.0 };
+            let rise = if ctx.reduced_motion { 0.0 } else { frac * 22.0 };
             let pw = measure_crisp_text(ctx.font, &pop.text, 14.5).width + 20.0;
             let px = (sp.x - pw * 0.5).clamp(6.0, sw - pw - 6.0);
-            let py = (sp.y - 16.0 - rise).max(52.0);
-            let pr = Rect::new(px, py, pw, 26.0);
+            // Sit clearly above the hole so its numeral (printed below the hole) stays readable
+            let mut py = (sp.y - 34.0 - rise).max(52.0);
+            let mut pr = Rect::new(px, py, pw, 26.0);
+            for _ in 0..12 {
+                let hit = placed.iter().find(|q| {
+                    pr.x < q.x + q.w + 4.0 && q.x < pr.x + pr.w + 4.0 && pr.y < q.y + q.h + 3.0 && q.y < pr.y + pr.h + 3.0
+                });
+                match hit {
+                    Some(q) => {
+                        py = q.y - pr.h - 4.0;
+                        if py < 52.0 { py = q.y + q.h + 4.0; }
+                        pr = Rect::new(px, py, pw, 26.0);
+                    }
+                    None => break,
+                }
+            }
+            placed.push(pr);
             let bg = Color::from_rgba(14, 22, 36, alpha.min(230));
             let border_c = rgb_color(pop.accent, alpha);
             draw_rounded_box(pr, 13.0, bg, Some((1.6, border_c)));
