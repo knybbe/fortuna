@@ -42,9 +42,12 @@ impl BoardCamera {
         let sh = screen_h.max(1.0);
         let aspect = sw / sh;
 
-        // Player's tilted vantage point looking slightly up the sloped wooden board (~22.5 deg tilt)
-        let offset_dir = vec3(0.0, -0.385, 0.923).normalize();
-        let up = vec3(0.0, 0.923, 0.385).normalize();
+        // Player's tilted vantage point, scaled a little with the selected board tilt
+        // so Gentle looks flatter and Steep looks steeper while staying phone-readable.
+        let tilt = crate::physics::current_tilt();
+        let pitch = match tilt { 0 => 0.34_f32, 2 => 0.44_f32, _ => 0.385_f32 };
+        let offset_dir = vec3(0.0, -pitch, (1.0 - pitch * pitch).sqrt()).normalize();
+        let up = vec3(0.0, (1.0 - pitch * pitch).sqrt(), pitch).normalize();
         let fovy = 35.0_f32.to_radians();
         let z_near = 4.0;
         let z_far = 260.0;

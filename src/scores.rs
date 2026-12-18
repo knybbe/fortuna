@@ -7,6 +7,23 @@ use crate::platform;
 pub const HIGHSCORES_KEY: &str = "fortuna-highscores-v1";
 pub const MUTED_KEY: &str = "fortuna-muted-v1";
 pub const MAX_PER_BOARD: usize = 8;
+pub const TILT_KEY: &str = "fortuna-tilt-v1";
+
+/// High scores are kept per board AND per tilt so Gentle, Normal and Steep runs never mix.
+pub fn score_key(board_id: &str) -> String {
+    format!("{}@{}", board_id, crate::physics::TILT_KEYS[crate::physics::current_tilt()])
+}
+
+pub fn load_tilt() -> usize {
+    platform::store_get(TILT_KEY)
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .filter(|v| *v < 3)
+        .unwrap_or(crate::physics::DEFAULT_TILT)
+}
+
+pub fn save_tilt(t: usize) {
+    platform::store_set(TILT_KEY, &t.min(2).to_string());
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScoreEntry {

@@ -101,6 +101,7 @@ struct GameCore {
 impl GameCore {
     fn new() -> Self {
         let muted = load_muted();
+        crate::physics::set_current_tilt(crate::scores::load_tilt());
         let scores = HighScoreBook::load();
         let base_seed = 0x2026_1218_F027_00A1;
         let board = board_by_index(0);
@@ -399,7 +400,7 @@ impl GameCore {
             let date = platform::today_label();
             let is_best = self
                 .scores
-                .record(self.sim.board.id, final_score, &p_name, &date);
+                .record(&crate::scores::score_key(self.sim.board.id), final_score, &p_name, &date);
             self.seats[cur].new_best = is_best;
         }
 
@@ -479,6 +480,15 @@ impl GameCore {
                 } else {
                     self.modal = Modal::None;
                 }
+            }
+            crate::ui::ACT_SET_TILT => {
+                let t = if arg < 0 { (crate::physics::current_tilt() + 1) % 3 } else { (arg as usize).min(2) };
+                crate::physics::set_current_tilt(t);
+                crate::scores::save_tilt(t);
+                if self.screen == Screen::Title || self.sim.can_shoot() {
+                    self.sim.tilt = t;
+                }
+                self.announce_queue = Some(format!("Tilt: {}", crate::physics::TILT_NAMES[t]));
             }
             ACT_TOGGLE_MUTE => {
                 self.muted = !self.muted;
@@ -878,6 +888,10 @@ fn handle_keyboard_input(core: &mut GameCore, dt: f32) {
     // Global hotkeys
     if is_key_pressed(KeyCode::M) {
         core.apply_ui_action(ACT_TOGGLE_MUTE, 0);
+        return;
+    }
+    if is_key_pressed(KeyCode::T) && core.screen == Screen::Title {
+        core.apply_ui_action(crate::ui::ACT_SET_TILT, -1);
         return;
     }
     if is_key_pressed(KeyCode::H) {

@@ -9,19 +9,53 @@ pub const DT: f32 = 1.0 / 240.0;
 pub const MAX_FRAME_DT: f32 = 0.05;
 
 #[allow(dead_code)]
+/// v0.1.0 reference slope (6.5 deg). Kim found it far too steep; kept only as the tuning reference.
+#[allow(dead_code)]
 pub const TILT_DEG: f32 = 6.5;
-/// 981.0 * sin(TILT_DEG) ~= 111.0528 cm/s^2 downward along -Y.
+/// 981.0 * sin(6.5 deg) ~= 111.05 cm/s^2: the reference slope every launch/friction constant was tuned at.
 pub const G_SLOPE: f32 = 981.0 * 0.11320321;
-
+/// Reference viscous damping (1/s) and rolling resistance (cm/s^2) at the reference slope.
 pub const DRAG: f32 = 0.18;
 pub const ROLL_FRIC: f32 = 6.5;
 
 pub const E_NAIL: f32 = 0.68;
 pub const E_WALL: f32 = 0.58;
 pub const E_MARBLE: f32 = 0.82;
-
+/// Reference launch speeds (cm/s) at the reference slope.
 pub const V_MIN: f32 = 88.0;
 pub const V_MAX: f32 = 178.0;
+
+/// Selectable board tilts (v0.1.1): Gentle, Normal (default), Steep, in degrees.
+/// A real Fortuna sits on a small peg, so a few degrees.
+pub const TILT_NAMES: [&str; 3] = ["Gentle", "Normal", "Steep"];
+pub const TILT_KEYS: [&str; 3] = ["gentle", "normal", "steep"];
+pub const TILT_DEGS: [f32; 3] = [1.8, 2.8, 4.5];
+pub const DEFAULT_TILT: usize = 1;
+
+/// Current tilt setting chosen on the setup screen; new turns read it.
+pub static CURRENT_TILT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(DEFAULT_TILT);
+
+pub fn current_tilt() -> usize {
+    CURRENT_TILT.load(std::sync::atomic::Ordering::Relaxed).min(2)
+}
+pub fn set_current_tilt(t: usize) {
+    CURRENT_TILT.store(t.min(2), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Gravity along the slope for a tilt index (cm/s^2).
+pub fn g_slope_for(tilt: usize) -> f32 {
+    981.0 * TILT_DEGS[tilt.min(2)].to_radians().sin()
+}
+
+/// Physics scaling for a tilt: (gravity, speed scale, rolling friction, drag).
+/// Launch speed scales with sqrt(g / g_ref) and friction with g / g_ref, so the same
+/// swipe traces the same path at every tilt, just slower and more visible on a gentle board.
+pub fn tilt_params(tilt: usize) -> (f32, f32, f32, f32) {
+    let g = g_slope_for(tilt);
+    let ratio = g / G_SLOPE;
+    let k = ratio.sqrt();
+    (g, k, ROLL_FRIC * ratio, DRAG * k)
+}
 
 pub const BALLS_PER_TURN: u32 = 10;
 pub const MAX_EXTRA_BALLS_PER_TURN: u32 = 20;
@@ -155,6 +189,8 @@ pub struct TurnSim {
     pub accumulator: f32,
     pub rng: Rng64,
     pub stick_recoil: f32,
+    /// Tilt index (0 Gentle, 1 Normal, 2 Steep), copied from the setup screen at turn start.
+    pub tilt: usize,
 }
 
 impl TurnSim {
@@ -168,6 +204,7 @@ impl TurnSim {
             accumulator: 0.0,
             rng: Rng64::new(seed),
             stick_recoil: 0.0,
+            tilt: current_tilt(),
         };
         sim.spawn_ready_ball_if_needed();
         sim
@@ -235,7 +272,7 @@ impl TurnSim {
             return false;
         }
         let p = power.clamp(0.0, 1.0);
-        let vy = V_MIN + p * (V_MAX - V_MIN);
+        let vy = (V_MIN + p * (V_MAX - V_MIN)) * tilt_params(self.tilt).1;
         // Subtle rightward ramp hug (+2.2% of vy) so the marble kisses the outer rim tangent smoothly
         let vx = vy * 0.022 + self.rng.next_signed() * 0.35;
 
@@ -279,6 +316,8 @@ impl TurnSim {
     }
 
     pub fn step_substep(&mut self, events: &mut Vec<PhysicsEvent>) {
+        let (tp_g, _tp_k, tp_fric, tp_drag) = tilt_params(self.tilt);
+
         if self.stick_recoil > 0.0 {
             self.stick_recoil = (self.stick_recoil - DT * 7.5).max(0.0);
         }
@@ -300,17 +339,17 @@ impl TurnSim {
                 *flight_time += DT;
 
                 // Gravity along -Y slope
-                m.vy -= G_SLOPE * DT;
+                m.vy -= tp_g * DT;
 
                 // Viscous air/surface drag
-                let damp = (1.0 - DRAG * DT).max(0.0);
+                let damp = (1.0 - tp_drag * DT).max(0.0);
                 m.vx *= damp;
                 m.vy *= damp;
 
                 // Rolling resistance deceleration opposing velocity
                 let speed = m.vx.hypot(m.vy);
                 if speed > 1e-4 {
-                    let decel = (ROLL_FRIC * DT).min(speed);
+                    let decel = (tp_fric * DT).min(speed);
                     let scale = (speed - decel) / speed;
                     m.vx *= scale;
                     m.vy *= scale;
@@ -987,7 +1026,7 @@ impl TurnSim {
                 }
             }
 
-            if flight_time >= 14.0 {
+            if flight_time >= 14.0 / tilt_params(self.tilt).1 {
                 if mx > DIVIDER_X && !cleared_ramp {
                     self.marbles[i].x = LAUNCH_X;
                     self.marbles[i].y = LAUNCH_Y;
@@ -1119,6 +1158,9 @@ mod tests {
     #[test]
     fn tilt_gravity_accelerates_free_marble_downslope() {
         assert!((981.0 * TILT_DEG.to_radians().sin() - G_SLOPE).abs() < 0.05);
+        // v0.1.1 tilts are a few degrees and far gentler than the 6.5 deg reference
+        assert!(g_slope_for(0) < g_slope_for(1) && g_slope_for(1) < g_slope_for(2));
+        assert!(g_slope_for(DEFAULT_TILT) < 0.5 * G_SLOPE);
         let mut board = board_by_index(0);
         board.nails.clear();
         board.holes.clear();
@@ -1145,7 +1187,8 @@ mod tests {
 
         let mut events = Vec::new();
         sim.step_ticks(120, &mut events); // 0.5 s
-        assert!(sim.marbles[0].vy < -45.0, "vy={}", sim.marbles[0].vy);
+        // Normal tilt (2.8 deg, ~47.9 cm/s^2): ~-20 cm/s after 0.5 s, vs ~-52 at the old 6.5 deg
+        assert!(sim.marbles[0].vy < -15.0 && sim.marbles[0].vy > -30.0, "vy={}", sim.marbles[0].vy);
         assert!(sim.marbles[0].y < 35.0);
     }
 
@@ -1678,5 +1721,33 @@ mod tests {
             !sim.is_rolling(),
             "stacked pen marbles should settle cleanly"
         );
+    }
+
+    #[test]
+    fn medium_shot_reaches_arch_and_full_power_stays_contained_at_every_tilt() {
+        for tilt in 0..3 {
+            for &(p, need_arch) in &[(0.55_f32, true), (1.0_f32, true)] {
+                let board = crate::boards::all_boards()[0].clone();
+                let mut sim = TurnSim::new(board, 4242);
+                sim.tilt = tilt;
+                let mut ev = Vec::new();
+                assert!(sim.shoot(p, &mut ev));
+                let mut max_y = 0.0_f32;
+                let mut max_speed = 0.0_f32;
+                for _ in 0..(240 * 6) {
+                    sim.step_substep(&mut ev);
+                    for m in &sim.marbles {
+                        max_y = max_y.max(m.y);
+                        max_speed = max_speed.max(m.vx.hypot(m.vy));
+                        assert!(m.y <= 59.5 && m.x.abs() <= 15.5, "marble escaped board at tilt {tilt}");
+                    }
+                }
+                if need_arch {
+                    assert!(max_y > 44.0, "power {p} at tilt {tilt} only reached y={max_y}");
+                }
+                // full power never exceeds the old reference launch speed
+                assert!(max_speed <= V_MAX * 1.02, "too fast at tilt {tilt}: {max_speed}");
+            }
+        }
     }
 }

@@ -27,6 +27,7 @@ pub const ACT_RESTART_MATCH: i32 = 11;
 pub const ACT_SKIP_AI: i32 = 12;
 pub const ACT_SCORES_TAB: i32 = 13;
 pub const ACT_SHOOT_MEDIUM: i32 = 14;
+pub const ACT_SET_TILT: i32 = 15;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
@@ -575,14 +576,16 @@ pub fn draw_title_screen(
         // 2x2 Board Selector Grid
         draw_board_grid(
             ctx,
-            Rect::new(left_x, ly, col_w, 184.0),
+            Rect::new(left_x, ly, col_w, 150.0),
             &boards,
             selected_board,
             scores,
             pointer,
             buttons,
         );
-        ly += 194.0;
+        ly += 156.0;
+        draw_tilt_pills(ctx, Rect::new(left_x, ly, col_w, 44.0), pointer, buttons);
+        ly += 50.0;
 
         // Bottom left utility row: High Scores & Rules
         let util_y = (card.y + card.h - 54.0).max(ly);
@@ -665,7 +668,7 @@ pub fn draw_title_screen(
     // Portrait / Tablet / Desktop Setup Card (docked left on wide desktop so the 3D board shines on the right!)
     let card_w = (sw - 20.0).min(436.0);
     let seats_h = (num_players as f32) * 48.0;
-    let card_h = (368.0 + seats_h).min(sh - 16.0);
+    let card_h = (436.0 + seats_h).min(sh - 16.0);
     let cx0 = if sw >= 960.0 {
         (sw * 0.05).max(28.0).round()
     } else {
@@ -752,6 +755,12 @@ pub fn draw_title_screen(
         buttons,
     );
     y += 50.0;
+
+    // Board tilt (Gentle / Normal / Steep), saved in localStorage
+    draw_crisp_text(ctx.font, "BOARD TILT", ix, y + 11.0, 11.5, t.muted_fg);
+    y += 16.0;
+    draw_tilt_pills(ctx, Rect::new(ix, y, inner_w, 44.0), pointer, buttons);
+    y += 52.0;
 
     // Per-seat Human/AI & Difficulty controls (each row >= 44 px tall)
     let row_step = ((card.y + card.h - 66.0 - y) / (num_players as f32)).clamp(44.0, 49.0);
@@ -860,7 +869,7 @@ fn draw_board_grid(
 
         draw_crisp_text(ctx.font, b.short_name, r.x + 26.0, r.y + 21.0, 14.0, t.fg);
 
-        let best = scores.best_for_board(b.id);
+        let best = scores.best_for_board(&crate::scores::score_key(b.id));
         let sub = if best > 0 {
             format!("{} · Best {best}", tags[i])
         } else {
@@ -882,6 +891,33 @@ fn draw_board_grid(
             arg: i as i32,
             id: ids[i],
             a11y_label: format!("Board: {}", b.name),
+            pressed: Some(is_sel),
+            disabled: false,
+        });
+    }
+}
+
+fn draw_tilt_pills(ctx: &UiDrawContext, area: Rect, pointer: Vec2, buttons: &mut Vec<HitButton>) {
+    let t = ctx.theme;
+    let gap = 6.0;
+    let pw = (area.w - gap * 2.0) / 3.0;
+    let cur = crate::physics::current_tilt();
+    let ids: [&'static str; 3] = ["tilt-0", "tilt-1", "tilt-2"];
+    for i in 0..3 {
+        let r = Rect::new(area.x + i as f32 * (pw + gap), area.y, pw, 44.0);
+        let is_sel = cur == i;
+        let bg = if is_sel { t.primary } else if r.contains(pointer) { t.pill_bg } else { t.card_alt };
+        let fg = if is_sel { t.primary_fg } else { t.fg };
+        draw_rounded_box(r, 11.0, bg, if is_sel { None } else { Some((1.0, t.card_border)) });
+        let label = format!("{} {:.1}", crate::physics::TILT_NAMES[i], crate::physics::TILT_DEGS[i]);
+        draw_crisp_text_centered(ctx.font, &label, r.x + r.w * 0.5, r.y + r.h * 0.5, 13.5, fg);
+        ctx.check_focus_ring(r, ACT_SET_TILT, i as i32);
+        buttons.push(HitButton {
+            rect: r,
+            code: ACT_SET_TILT,
+            arg: i as i32,
+            id: ids[i],
+            a11y_label: format!("Board tilt {}", crate::physics::TILT_NAMES[i]),
             pressed: Some(is_sel),
             disabled: false,
         });
@@ -1303,8 +1339,8 @@ pub fn draw_in_game_hud(
             } else {
                 status_line.to_string()
             };
-            draw_crisp_text(ctx.font, &p_label, ix, y + 32.0, 11.5, t.muted_fg);
-            y += 38.0;
+            draw_crisp_text(ctx.font, &p_label, ix, y + 34.0, 14.0, t.fg);
+            y += 42.0;
         }
 
         // Skip AI button when AI is playing
@@ -1692,6 +1728,11 @@ pub fn draw_help_modal(ctx: &UiDrawContext, buttons: &mut Vec<HitButton>) {
 
     let fs = if compact { 12.0 } else { 13.0 };
     let lh = if compact { 16.5 } else { 18.5 };
+    let tilt_body = format!(
+        "Current tilt: {} ({:.1}). Choose Gentle, Normal or Steep on the setup screen (or press T there). A gentler board rolls slower; high scores are kept separately per tilt.",
+        crate::physics::TILT_NAMES[crate::physics::current_tilt()],
+        crate::physics::TILT_DEGS[crate::physics::current_tilt()]
+    );
     let sections: &[(&str, &str, bool)] = &[
         (
             "1. Shoot 10 Glass Marbles",
@@ -1708,6 +1749,7 @@ pub fn draw_help_modal(ctx: &UiDrawContext, buttons: &mut Vec<HitButton>) {
             "Swipe up the ramp (flick) or pull the stick down & release. On keyboard, hold Space / Enter / Up Arrow and release. Hotkeys: H Rules · L Scores · M Mute · R Restart · Esc Close.",
             false,
         ),
+        ("4. Board Tilt", tilt_body.as_str(), false),
     ];
 
     for &(heading, body, show_loop) in sections {
@@ -1875,7 +1917,17 @@ pub fn draw_scores_modal(
     }
     y += 52.0;
 
-    let list = scores.for_board(boards[active_tab].id);
+    let list_key = crate::scores::score_key(boards[active_tab].id);
+    let list = scores.for_board(&list_key);
+    draw_crisp_text(
+        ctx.font,
+        &format!("Tilt: {} (scores are kept per tilt)", crate::physics::TILT_NAMES[crate::physics::current_tilt()]),
+        ix,
+        y - 4.0,
+        12.5,
+        t.fg,
+    );
+    y += 10.0;
     let avail_h = card.y + card.h - 58.0 - y;
     if list.is_empty() {
         draw_rounded_box(
@@ -1886,7 +1938,7 @@ pub fn draw_scores_modal(
         );
         draw_crisp_text_centered(
             ctx.font,
-            "No scores recorded on this board yet.",
+            "No scores on this board at this tilt yet.",
             ix + iw * 0.5,
             y + avail_h * 0.45,
             14.0,
