@@ -69,7 +69,7 @@ async function checkLayout(page, label) {
 async function getState(page) {
   return page.evaluate(() => {
     if (!window.__fortuna_debug || typeof window.__fortuna_debug.getState !== "function") return null;
-    try { return JSON.parse(window.__fortuna_debug.getState()); } catch { return null; }
+    try { const v = window.__fortuna_debug.getState(); return typeof v === "string" ? JSON.parse(v) : v; } catch { return null; }
   });
 }
 
@@ -215,6 +215,19 @@ async function run() {
           }, p);
           await page.waitForTimeout(80);
         }
+        // Mid-pull power bar (no percentage text anywhere): hold 70% and assert the bar state
+        await page.evaluate(() => window.__fortuna_debug.fastForward(2400));
+        await page.evaluate(() => window.__fortuna_debug.holdPower(0.7));
+        await page.waitForTimeout(250);
+        const stPull = await getState(page);
+        if (!stPull || Math.abs(stPull.power_fill - 0.7) > 0.01) {
+          throw new Error('[' + label + '] power bar fill expected 0.7, got ' + (stPull && stPull.power_fill));
+        }
+        const pctText = await page.evaluate(() => /\d+\s*%/.test(document.body.innerText || ''));
+        if (pctText) throw new Error('[' + label + '] percentage text found in DOM');
+        await page.screenshot({ path: path.join(SHOTS_DIR, label + '-pull.png') });
+        await page.evaluate(() => window.__fortuna_debug.holdPower(0));
+        await page.waitForTimeout(100);
         const mPlay = await checkLayout(page, label + "-play");
         await page.screenshot({ path: path.join(SHOTS_DIR, `${label}-play.png`) });
 

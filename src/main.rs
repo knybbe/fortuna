@@ -36,6 +36,7 @@ const DBG_SET_MODE: i32 = 6;
 const DBG_SET_SEED: i32 = 7;
 const DBG_FAST_FORWARD: i32 = 8;
 const DBG_CLEAR_SCORES: i32 = 9;
+const DBG_HOLD_POWER: i32 = 10;
 
 static CORE: Mutex<Option<GameCore>> = Mutex::new(None);
 
@@ -83,6 +84,7 @@ struct GameCore {
     key_charging: bool,
     key_charge_phase: f32,
     key_charge_power: f32,
+    debug_hold_power: f32,
     has_shot_once: bool,
 
     ai_pull_timer: f32,
@@ -142,6 +144,7 @@ impl GameCore {
             key_charging: false,
             key_charge_phase: 0.0,
             key_charge_power: 0.0,
+            debug_hold_power: 0.0,
             has_shot_once: false,
             ai_pull_timer: 0.0,
             ai_target_power: None,
@@ -202,6 +205,9 @@ impl GameCore {
     }
 
     fn live_pull_power(&self) -> f32 {
+        if self.debug_hold_power > 0.0 {
+            return self.debug_hold_power;
+        }
         if let Some(d) = self.drag {
             if d.live_power > 0.01 {
                 return d.live_power;
@@ -225,10 +231,7 @@ impl GameCore {
             if mark_human_shot {
                 self.has_shot_once = true;
             }
-            self.status_line = format!(
-                "Shot {}% power",
-                (power.clamp(0.0, 1.0) * 100.0).round() as i32
-            );
+            self.status_line = String::from("Marble away!");
             self.ingest_physics_events(&evs);
         }
         ok
@@ -610,6 +613,10 @@ impl GameCore {
             DBG_CLEAR_SCORES => {
                 self.scores.clear();
             }
+            DBG_HOLD_POWER => {
+                // Test hook: show the power bar as if mid-pull (arg in 0..1000, 0 releases)
+                self.debug_hold_power = (arg as f32 / 1000.0).clamp(0.0, 1.0);
+            }
             _ => {}
         }
     }
@@ -652,6 +659,8 @@ impl GameCore {
         out.push_str(&self.current_player.to_string());
         out.push_str(",\"score\":");
         out.push_str(&live_score.to_string());
+        out.push_str(",\"power_fill\":");
+        out.push_str(&format!("{:.3}", self.live_pull_power()));
         out.push_str(",\"balls_remaining\":");
         out.push_str(&self.sim.balls_remaining().to_string());
         out.push_str(",\"can_shoot\":");

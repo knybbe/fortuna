@@ -1324,7 +1324,7 @@ pub fn draw_in_game_hud(
         if !compact || num_players <= 2 {
             y += 4.0;
             let bar_r = Rect::new(ix, y, iw, 16.0);
-            draw_rounded_box(bar_r, 8.0, t.card_alt, Some((1.0, t.card_border)));
+            draw_rounded_box(bar_r, 8.0, t.card_alt, Some((1.5, t.fg)));
             if live_power > 0.01 {
                 let fw = ((bar_r.w - 4.0) * live_power.clamp(0.0, 1.0)).max(6.0);
                 draw_rounded_box(
@@ -1335,7 +1335,7 @@ pub fn draw_in_game_hud(
                 );
             }
             let p_label = if live_power > 0.01 {
-                format!("Power {}%", (live_power * 100.0).round() as i32)
+                String::from("Power")
             } else {
                 status_line.to_string()
             };
@@ -1573,7 +1573,7 @@ pub fn draw_in_game_hud(
             let gh = (gy_bot - gy_top).abs().clamp(84.0, 210.0);
             let gy0 = gy_bot - gh;
             let gauge_r = Rect::new(gx - 8.0, gy0, 16.0, gh);
-            draw_rounded_box(gauge_r, 8.0, t.card_bg, Some((1.5, t.card_border)));
+            draw_rounded_box(gauge_r, 8.0, t.card_bg, Some((2.0, t.fg)));
 
             let fill_h = ((gh - 6.0) * live_power.clamp(0.0, 1.0)).max(6.0);
             let p_col = power_color(live_power);
@@ -1589,22 +1589,7 @@ pub fn draw_in_game_hud(
                 None,
             );
 
-            let pct = format!("{}%", (live_power * 100.0).round() as i32);
-            let pill = Rect::new(
-                (gauge_r.x - 18.0).min(sw - 54.0),
-                gauge_r.y - 26.0,
-                48.0,
-                22.0,
-            );
-            draw_rounded_box(pill, 8.0, t.card_bg, Some((1.2, p_col)));
-            draw_crisp_text_centered(
-                ctx.font,
-                &pct,
-                pill.x + pill.w * 0.5,
-                pill.y + pill.h * 0.5,
-                12.0,
-                t.fg,
-            );
+            // No percentage label: the bar itself shows the strength (Kim, v0.1.3)
         }
     }
 

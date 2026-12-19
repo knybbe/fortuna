@@ -219,6 +219,10 @@ h1{margin:0;font-size:clamp(22px,6vw,30px);font-weight:700;letter-spacing:-0.015
         var p = typeof power === "number" ? Math.round(Math.max(0, Math.min(1, power)) * 1000) : 650;
         wasm_exports.fortuna_debug_cmd(1, p);
       },
+      holdPower: function(power){
+        if (!window.wasm_exports) return;
+        wasm_exports.fortuna_debug_cmd(10, Math.round(Math.max(0, Math.min(1, +power || 0)) * 1000));
+      },
       setBoard: function(idx){
         if (!window.wasm_exports) return;
         var resolved = typeof idx === "string" ? (boardMap[idx.toLowerCase()] || 0) : (idx | 0);
