@@ -1725,7 +1725,7 @@ pub fn draw_help_modal(ctx: &UiDrawContext, buttons: &mut Vec<HitButton>) {
             false,
         ),
         (
-            "2. Classic J350 Special Markings",
+            "2. Classic Board Special Markings",
             "Right Square (5/50): Touch = +5 pts, Stay = +50 pts into 50-pen. Left Triangle: Touch = +1 replay ball, Stay = return all rolled-down balls!",
             true,
         ),
@@ -1859,7 +1859,7 @@ pub fn draw_scores_modal(
     let gap = 5.0;
     let tw = (iw - gap * 3.0) / 4.0;
     let tab_ids: [&'static str; 4] = ["tab-0", "tab-1", "tab-2", "tab-3"];
-    let tab_names: [&'static str; 4] = ["J350", "Lusto", "Salon", "Sprint"];
+    let tab_names: [&'static str; 4] = ["Classic", "Lusto", "Salon", "Sprint"];
     for i in 0..4 {
         let tr = Rect::new(ix + i as f32 * (tw + gap), y, tw, 44.0);
         let sel = i == active_tab;

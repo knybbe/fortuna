@@ -314,8 +314,8 @@ fn build_classic_j350() -> BoardDef {
     BoardDef {
         index: 0,
         id: "classic_j350",
-        name: "Classic J350",
-        short_name: "J350",
+        name: "Classic",
+        short_name: "Classic",
         subtitle: "Birch & Vermilion · Square + Triangle",
         palette: BoardPalette {
             deck: Rgb(232, 198, 146),
