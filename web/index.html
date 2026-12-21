@@ -12,6 +12,7 @@
 <meta property="og:description" content="Classic Finnish wooden marble bagatelle in tilted 3D. A browser preview by Newborg Game Labs.">
 <meta property="og:type" content="website">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 15V7a5 5 0 0 1 10 0v8Z' fill='%23e8c692' stroke='%23c43024' stroke-width='1.6'/%3E%3Ccircle cx='8' cy='7' r='1.7' fill='%23c43024'/%3E%3Ccircle cx='10.6' cy='11.2' r='1.6' fill='%231c70e8'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="./newborg-settings.css">
 <style>
 :root{
   color-scheme:light dark;
@@ -28,7 +29,7 @@
   --table-bg:#efe7d8;
 }
 @media (prefers-color-scheme:dark){
-  :root{
+  :root:not(.light):not([data-theme="light"]){
     --background:223 52.9% 6.7%;
     --foreground:208 100% 97.1%;
     --muted:217 32.6% 17.5%;
@@ -41,6 +42,23 @@
     --border:214 52% 24.5%;
     --table-bg:#101621;
   }
+}
+:root.dark,:root[data-theme="dark"]{
+  color-scheme:dark;
+  --background:223 52.9% 6.7%;
+  --foreground:208 100% 97.1%;
+  --muted:217 32.6% 17.5%;
+  --muted-foreground:208 34.5% 67.1%;
+  --card:222 47.4% 11.2%;
+  --primary:198 93.2% 59.6%;
+  --primary-foreground:223 52.9% 6.7%;
+  --primary-hover:199 95.5% 73.9%;
+  --secondary:213 93.9% 67.8%;
+  --border:214 52% 24.5%;
+  --table-bg:#101621;
+}
+:root.light,:root[data-theme="light"]{
+  color-scheme:light;
 }
 html,body{margin:0;height:100%;background:var(--table-bg);color:hsl(var(--foreground));overflow:hidden;
   overscroll-behavior:none;-webkit-user-select:none;user-select:none;
@@ -93,6 +111,16 @@ h1{margin:0;font-size:clamp(22px,6vw,30px);font-weight:700;letter-spacing:-0.015
 .a11y-layer{position:fixed;left:0;top:0;width:1px;height:1px;overflow:hidden;
   clip-path:inset(50%);white-space:nowrap;pointer-events:none;border:0;padding:0;margin:0}
 .a11y-layer button{pointer-events:none;background:hsl(var(--background));color:hsl(var(--foreground))}
+.ft-slot-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.ft-slot-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.ft-slot-btn{min-height:44px;padding:0 10px;border:1px solid var(--ngl-border-strong);border-radius:var(--ngl-radius-control);
+  background:var(--ngl-bg);color:var(--ngl-text);font:600 13px/1.2 inherit;cursor:pointer;
+  transition:background-color 140ms ease,border-color 140ms ease,color 140ms ease}
+.ft-slot-btn:hover{background:var(--ngl-surface-hover)}
+.ft-slot-btn:focus-visible{outline:2px solid var(--ngl-focus);outline-offset:2px}
+.ft-slot-btn.is-primary{background:var(--ngl-accent);border-color:var(--ngl-accent);color:var(--ngl-accent-ink)}
+.ft-slot-btn.is-primary:hover{background:var(--ngl-accent-hover);border-color:var(--ngl-accent-hover)}
+@media (max-width:420px){.ft-slot-actions{grid-template-columns:1fr}}
 @media (max-height:430px){
   .card{flex-direction:row;flex-wrap:wrap;justify-content:center;width:min(520px,100%);gap:14px 20px;padding:14px 20px;text-align:left}
   .card-body{display:flex;flex-direction:column;align-items:flex-start;gap:8px;flex:1;min-width:200px}
@@ -103,7 +131,7 @@ h1{margin:0;font-size:clamp(22px,6vw,30px);font-weight:700;letter-spacing:-0.015
 </head>
 <body>
 <main id="wrap">
-  <canvas id="glcanvas" tabindex="0" role="application" aria-label="Fortuna: classic Finnish 3D marble bagatelle game. Swipe up the right wooden ramp or pull the shooting stick down and release, or hold Space, Enter, or Up Arrow to charge and release to shoot. Press Tab to navigate controls, H for rules, L for high scores, M to mute, R to restart, and Escape to close dialogs."></canvas>
+  <canvas id="glcanvas" tabindex="0" role="application" aria-label="Fortuna: classic Finnish 3D marble bagatelle game. Swipe up the right wooden ramp or pull the shooting stick down and release, or hold Space, Down Arrow, or Enter to charge and release to shoot. Press Escape for Settings, 0 to mute, H for rules, L for high scores, R to restart, and Tab to navigate controls."></canvas>
   <nav id="a11y-controls" class="a11y-layer" aria-label="Game controls"></nav>
   <div id="help-text" class="sr-only"></div>
   <div id="load">
@@ -125,261 +153,556 @@ h1{margin:0;font-size:clamp(22px,6vw,30px);font-weight:700;letter-spacing:-0.015
   </div>
   <div id="live" class="sr-only" aria-live="polite" aria-atomic="true"></div>
 </main>
-<script>
-(function(){
-  "use strict";
-  var wrapEl = document.getElementById("wrap");
-  var msg = document.getElementById("msg"), errBox = document.getElementById("err"), loadEl = document.getElementById("load");
-  var liveEl = document.getElementById("live"), a11yEl = document.getElementById("a11y-controls");
-  var helpTextEl = document.getElementById("help-text");
-  var liveTimer = 0;
+<script type="module">
+import { createGameSettings } from "./newborg-settings.js";
 
-  var darkMql = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
-  var isDark = darkMql ? !!darkMql.matches : false;
-  if (darkMql && typeof darkMql.addEventListener === "function") {
-    darkMql.addEventListener("change", function(e){ isDark = !!e.matches; });
+const wrapEl = document.getElementById("wrap");
+const canvas = document.getElementById("glcanvas");
+const msg = document.getElementById("msg");
+const errBox = document.getElementById("err");
+const loadEl = document.getElementById("load");
+const liveEl = document.getElementById("live");
+const a11yEl = document.getElementById("a11y-controls");
+const helpTextEl = document.getElementById("help-text");
+let liveTimer = 0;
+
+// Rust action codes (src/ui.rs)
+const ACT_SELECT_BOARD = 2;
+const ACT_OPEN_HELP = 6;
+const ACT_OPEN_SCORES = 7;
+const ACT_RESTART_MATCH = 11;
+const ACT_SET_TILT = 15;
+
+const BOARDS = [
+  { idx: 0, label: "Classic" },
+  { idx: 1, label: "Vintage 150 (Lusto)" },
+  { idx: 2, label: "Kultakarsina (Salon)" },
+  { idx: 3, label: "Pikkufortuna (Sprint)" },
+];
+const TILTS = [
+  { idx: 0, label: "Gentle (1.8°)" },
+  { idx: 1, label: "Normal (2.8°)" },
+  { idx: 2, label: "Steep (4.5°)" },
+];
+
+const darkMql = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+let isDark = darkMql ? !!darkMql.matches : false;
+if (darkMql && typeof darkMql.addEventListener === "function") {
+  darkMql.addEventListener("change", (e) => { isDark = !!e.matches; });
+}
+
+const reduceMql = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+let isReducedMotion = reduceMql ? !!reduceMql.matches : false;
+if (reduceMql && typeof reduceMql.addEventListener === "function") {
+  reduceMql.addEventListener("change", (e) => { isReducedMotion = !!e.matches; });
+}
+
+const heldPlungerCodes = new Set();
+const gameState = { board_idx: 0, tilt_idx: 1, muted: false };
+let boardSelectEl = null;
+let tiltSelectEl = null;
+let syncingFromRust = false;
+
+function themeToCode(theme) {
+  if (theme === "light") return 1;
+  if (theme === "dark") return 2;
+  return 0;
+}
+
+function sendAction(code, arg = 0) {
+  const ex = window.wasm_exports;
+  if (ex && typeof ex.fortuna_action === "function") {
+    ex.fortuna_action(code, arg);
   }
+}
 
-  var reduceMql = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
-  var isReducedMotion = reduceMql ? !!reduceMql.matches : false;
-  if (reduceMql && typeof reduceMql.addEventListener === "function") {
-    reduceMql.addEventListener("change", function(e){ isReducedMotion = !!e.matches; });
+function setPlungerHeld(held) {
+  const ex = window.wasm_exports;
+  if (ex && typeof ex.fortuna_set_plunger === "function") {
+    ex.fortuna_set_plunger(held ? 1 : 0);
   }
+}
 
-  function announceLive(text){
-    clearTimeout(liveTimer);
-    liveEl.textContent = "";
-    liveTimer = setTimeout(function(){ liveEl.textContent = text; }, 25);
+function clearPlunger() {
+  if (heldPlungerCodes.size > 0) {
+    heldPlungerCodes.clear();
   }
+  setPlungerHeld(false);
+}
 
-  function reportFocus(code, arg){
-    if (typeof wasm_exports !== "undefined" && wasm_exports && typeof wasm_exports.fortuna_focus === "function") {
-      wasm_exports.fortuna_focus(code, arg);
-    }
+function syncSettingsToWasm(state) {
+  const ex = window.wasm_exports;
+  if (!ex || !state) return;
+  if (typeof ex.fortuna_set_muted === "function") {
+    ex.fortuna_set_muted(state.audio.muted ? 1 : 0);
   }
-
-  function fortuna_sync(jsonStr){
-    var data;
-    try { data = JSON.parse(jsonStr); } catch (e) { return; }
-    var active = a11yEl.contains(document.activeElement) ? document.activeElement : null;
-    var activeId = active ? active.dataset.id : null;
-    a11yEl.dataset.screen = data.screen || "";
-    if (helpTextEl) helpTextEl.textContent = data.help_text || "";
-    var frag = document.createDocumentFragment();
-    var refocus = null;
-    var list = Array.isArray(data.buttons) ? data.buttons : [];
-    for (var i = 0; i < list.length; i++) {
-      (function(item){
-        var btn = document.createElement("button");
-        btn.type = "button";
-        btn.textContent = item.label;
-        btn.dataset.code = String(item.code);
-        btn.dataset.arg = String(item.arg || 0);
-        if (item.id) btn.dataset.id = item.id;
-        if (typeof item.pressed === "boolean") {
-          btn.setAttribute("aria-pressed", item.pressed ? "true" : "false");
-        }
-        if (item.disabled) {
-          btn.disabled = true;
-          btn.setAttribute("aria-disabled", "true");
-        }
-        btn.addEventListener("click", function(){
-          if (item.disabled) return;
-          if (typeof wasm_exports !== "undefined" && wasm_exports && typeof wasm_exports.fortuna_action === "function") {
-            wasm_exports.fortuna_action(item.code, item.arg || 0);
-          }
-        });
-        if (activeId && item.id === activeId && !item.disabled) {
-          refocus = btn;
-        }
-        frag.appendChild(btn);
-      })(list[i]);
-    }
-    a11yEl.textContent = "";
-    a11yEl.appendChild(frag);
-    if (refocus) refocus.focus();
-    else if (active) reportFocus(0, 0);
-    if (data.announce) announceLive(data.announce);
+  if (typeof ex.fortuna_set_volume === "function") {
+    ex.fortuna_set_volume(state.audio.volume);
   }
+  if (typeof ex.fortuna_set_theme === "function") {
+    ex.fortuna_set_theme(themeToCode(state.display.theme));
+  }
+}
 
-  a11yEl.addEventListener("focusin", function(e){
-    var b = e.target;
-    if (b && b.dataset && b.dataset.code) reportFocus(+b.dataset.code, +(b.dataset.arg || 0));
+function syncGameSlotUi() {
+  if (boardSelectEl) boardSelectEl.value = String(gameState.board_idx);
+  if (tiltSelectEl) tiltSelectEl.value = String(gameState.tilt_idx);
+}
+
+function buildGameSlot(container, api) {
+  const group = document.createElement("div");
+  group.className = "ngl-group";
+
+  // Board selector
+  const boardRow = document.createElement("div");
+  boardRow.className = "ngl-setting-row";
+  const boardLabel = document.createElement("label");
+  boardLabel.className = "ngl-setting-label";
+  boardLabel.setAttribute("for", "ft-board-select");
+  const boardName = document.createElement("span");
+  boardName.className = "ngl-setting-name";
+  boardName.textContent = "Board";
+  const boardDesc = document.createElement("span");
+  boardDesc.className = "ngl-setting-desc";
+  boardDesc.textContent = "Choose a bagatelle layout.";
+  boardLabel.append(boardName, boardDesc);
+
+  boardSelectEl = document.createElement("select");
+  boardSelectEl.className = "ngl-select";
+  boardSelectEl.id = "ft-board-select";
+  for (const b of BOARDS) {
+    const opt = document.createElement("option");
+    opt.value = String(b.idx);
+    opt.textContent = b.label;
+    boardSelectEl.appendChild(opt);
+  }
+  boardSelectEl.addEventListener("change", () => {
+    const idx = Number(boardSelectEl.value) | 0;
+    gameState.board_idx = idx;
+    sendAction(ACT_SELECT_BOARD, idx);
   });
-  a11yEl.addEventListener("focusout", function(e){
-    if (!a11yEl.contains(e.relatedTarget)) reportFocus(0, 0);
-  });
+  boardRow.append(boardLabel, boardSelectEl);
 
-  var params = new URLSearchParams(location.search);
-  if (params.get("debug") === "1") {
-    var boardMap = { classic_j350: 0, j350: 0, vintage_150: 1, lusto: 1, kultakarsina: 2, salon: 2, pikkufortuna: 3, sprint: 3 };
-    window.__fortuna_debug = {
-      shoot: function(power){
-        if (!window.wasm_exports) return;
-        var p = typeof power === "number" ? Math.round(Math.max(0, Math.min(1, power)) * 1000) : 650;
-        wasm_exports.fortuna_debug_cmd(1, p);
-      },
-      holdPower: function(power){
-        if (!window.wasm_exports) return;
-        wasm_exports.fortuna_debug_cmd(10, Math.round(Math.max(0, Math.min(1, +power || 0)) * 1000));
-      },
-      setBoard: function(idx){
-        if (!window.wasm_exports) return;
-        var resolved = typeof idx === "string" ? (boardMap[idx.toLowerCase()] || 0) : (idx | 0);
-        wasm_exports.fortuna_debug_cmd(2, resolved);
-      },
-      startGame: function(){
-        if (window.wasm_exports) wasm_exports.fortuna_debug_cmd(3, 0);
-      },
-      openHelp: function(){
-        if (window.wasm_exports) wasm_exports.fortuna_debug_cmd(4, 1);
-      },
-      openScores: function(){
-        if (window.wasm_exports) wasm_exports.fortuna_debug_cmd(5, 1);
-      },
-      closeModal: function(){
-        if (window.wasm_exports) wasm_exports.fortuna_debug_cmd(4, 0);
-      },
-      setMode: function(players, aiMask, aiDiff){
-        if (!window.wasm_exports) return;
-        var p = Math.max(1, Math.min(4, players | 0));
-        var m = (aiMask | 0) & 0xF;
-        var d = typeof aiDiff === "number" ? (aiDiff & 0x3) : 1;
-        wasm_exports.fortuna_debug_cmd(6, p | (m << 4) | (d << 8));
-      },
-      setSeed: function(s){
-        if (window.wasm_exports) wasm_exports.fortuna_debug_cmd(7, s | 0);
-      },
-      fastForward: function(ticks){
-        if (window.wasm_exports) wasm_exports.fortuna_debug_cmd(8, Math.max(0, ticks | 0));
-      },
-      clearScores: function(){
-        try { localStorage.removeItem("fortuna-highscores-v1"); } catch (e) {}
-        if (window.wasm_exports) wasm_exports.fortuna_debug_cmd(9, 0);
-      },
-      getState: function(){
-        if (!window.wasm_exports || typeof wasm_exports.fortuna_state_json !== "function") return null;
-        var ptr = wasm_exports.fortuna_state_json();
-        if (!ptr) return null;
-        try { return JSON.parse(UTF8ToString(ptr, 65536)); } catch (e) { return null; }
-      }
-    };
+  // Tilt / physics preset selector
+  const tiltRow = document.createElement("div");
+  tiltRow.className = "ngl-setting-row";
+  const tiltLabel = document.createElement("label");
+  tiltLabel.className = "ngl-setting-label";
+  tiltLabel.setAttribute("for", "ft-tilt-select");
+  const tiltName = document.createElement("span");
+  tiltName.className = "ngl-setting-name";
+  tiltName.textContent = "Board tilt";
+  const tiltDesc = document.createElement("span");
+  tiltDesc.className = "ngl-setting-desc";
+  tiltDesc.textContent = "Scores are kept separately per tilt.";
+  tiltLabel.append(tiltName, tiltDesc);
+
+  tiltSelectEl = document.createElement("select");
+  tiltSelectEl.className = "ngl-select";
+  tiltSelectEl.id = "ft-tilt-select";
+  for (const t of TILTS) {
+    const opt = document.createElement("option");
+    opt.value = String(t.idx);
+    opt.textContent = t.label;
+    tiltSelectEl.appendChild(opt);
   }
+  tiltSelectEl.addEventListener("change", () => {
+    const idx = Number(tiltSelectEl.value) | 0;
+    gameState.tilt_idx = idx;
+    sendAction(ACT_SET_TILT, idx);
+  });
+  tiltRow.append(tiltLabel, tiltSelectEl);
 
-  var failed = false, ready = false;
-  function fail(text){
-    if (failed || ready) return;
-    failed = true;
-    msg.textContent = "";
-    errBox.style.display = "block";
-    errBox.textContent = "";
-    var p = document.createElement("div");
-    p.textContent = text;
-    var btn = document.createElement("button");
+  group.append(boardRow, tiltRow);
+
+  // Quick game actions
+  const actionsCard = document.createElement("div");
+  actionsCard.className = "ngl-group";
+  const actionsRow = document.createElement("div");
+  actionsRow.className = "ft-slot-actions";
+
+  const makeActionBtn = (label, code, primary) => {
+    const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = "btn";
-    btn.textContent = "Reload";
-    btn.addEventListener("click", function(){ location.reload(); });
-    errBox.appendChild(p);
-    errBox.appendChild(btn);
-  }
-  window.addEventListener("error", function(e){ if (!ready) fail("The game failed to start: " + (e.message || "script error")); });
-  window.addEventListener("unhandledrejection", function(e){ if (!ready) fail("The game failed to start: " + (e.reason && e.reason.message || e.reason)); });
-
-  var probe = document.createElement("canvas");
-  var hasGL = !!(window.WebGLRenderingContext && (probe.getContext("webgl") || probe.getContext("experimental-webgl")));
-  if (!hasGL) { fail("Sorry — Fortuna needs WebGL, which is unavailable or disabled in this browser. Try enabling hardware acceleration or another browser."); return; }
-  window.alert = function(t){ fail(String(t)); };
-
-  var realDpr = window.devicePixelRatio || 1;
-  try { Object.defineProperty(window, "devicePixelRatio", { get: function(){ return Math.min(realDpr, 2); } }); } catch (e) {}
-
-  var canvas = document.getElementById("glcanvas");
-  canvas.addEventListener("pointerdown", function(){ canvas.focus(); });
-  wrapEl.addEventListener("keydown", function(e){ if (e.key === "Tab") e.stopPropagation(); }, true);
-
-  function script(src){
-    return new Promise(function(res, rej){
-      var s = document.createElement("script");
-      s.src = src; s.onload = res; s.onerror = function(){ rej(new Error("could not load " + src)); };
-      document.body.appendChild(s);
+    btn.className = primary ? "ft-slot-btn is-primary" : "ft-slot-btn";
+    btn.textContent = label;
+    btn.addEventListener("click", () => {
+      sendAction(code, 0);
+      api.close();
     });
-  }
+    return btn;
+  };
 
-  function fetchWasm(url){
-    return fetch(url).then(function(r){
-      if (!r.ok) throw new Error("HTTP " + r.status + " for " + url);
-      var total = +r.headers.get("content-length") || 0;
-      if (!r.body || !window.ReadableStream) return r.arrayBuffer();
-      var reader = r.body.getReader(), chunks = [], got = 0;
-      function pump(){
-        return reader.read().then(function(x){
-          if (x.done) return;
-          chunks.push(x.value); got += x.value.length;
-          msg.textContent = total ? "Loading " + Math.min(99, Math.floor(got * 100 / total)) + "%" : "Loading " + Math.round(got / 1024) + " KB";
-          return pump();
-        });
+  actionsRow.append(
+    makeActionBtn("New Game", ACT_RESTART_MATCH, true),
+    makeActionBtn("Rules", ACT_OPEN_HELP, false),
+    makeActionBtn("High Scores", ACT_OPEN_SCORES, false)
+  );
+  actionsCard.appendChild(actionsRow);
+
+  container.append(group, actionsCard);
+  syncGameSlotUi();
+}
+
+const settings = createGameSettings({
+  gameId: "fortuna",
+  title: "Fortuna",
+  subtitle: "v__VERSION__ Preview",
+  actions: [
+    { id: "plunger", label: "Plunger (hold & release)", defaultCodes: ["Space", "ArrowDown", "Enter"] },
+    { id: "settings", label: "Settings / Menu", defaultCodes: ["Escape"] },
+    { id: "mute", label: "Mute Audio", defaultCodes: ["Digit0"] },
+  ],
+  audio: { enabled: true, defaultMuted: false, defaultVolume: 0.8 },
+  display: { themes: true },
+  gameSlot: buildGameSlot,
+  onChange(state) {
+    if (syncingFromRust) return;
+    syncSettingsToWasm(state);
+  },
+  onOpenChange(isOpen) {
+    const ex = window.wasm_exports;
+    if (isOpen) {
+      clearPlunger();
+      if (ex && typeof ex.fortuna_set_blocked === "function") {
+        ex.fortuna_set_blocked(1);
       }
-      return pump().then(function(){
-        var buf = new Uint8Array(got), o = 0;
-        chunks.forEach(function(c){ buf.set(c, o); o += c.length; });
-        return buf.buffer;
-      });
-    });
-  }
+      syncGameSlotUi();
+      // Land focus on the active tab rather than the close button so Space cannot dismiss immediately.
+      const activeTab = document.querySelector('dialog.ngl-settings-dialog [role="tab"][aria-selected="true"]');
+      if (activeTab) activeTab.focus();
+    } else {
+      if (ex && typeof ex.fortuna_set_blocked === "function") {
+        ex.fortuna_set_blocked(0);
+      }
+      canvas.focus();
+    }
+  },
+});
 
-  function fortunaPlugin(){
-    function str(p, l){ return UTF8ToString(p, l); }
-    miniquad_add_plugin({
+function announceLive(text) {
+  clearTimeout(liveTimer);
+  liveEl.textContent = "";
+  liveTimer = setTimeout(() => { liveEl.textContent = text; }, 25);
+}
+
+function reportFocus(code, arg) {
+  const ex = window.wasm_exports;
+  if (ex && typeof ex.fortuna_focus === "function") {
+    ex.fortuna_focus(code, arg);
+  }
+}
+
+function fortuna_sync(jsonStr) {
+  let data;
+  try { data = JSON.parse(jsonStr); } catch { return; }
+
+  if (typeof data.board_idx === "number") gameState.board_idx = data.board_idx;
+  if (typeof data.tilt_idx === "number") gameState.tilt_idx = data.tilt_idx;
+  if (typeof data.muted === "boolean") {
+    gameState.muted = data.muted;
+    if (settings.getAudio().muted !== data.muted) {
+      syncingFromRust = true;
+      settings.setMuted(data.muted);
+      syncingFromRust = false;
+    }
+  }
+  syncGameSlotUi();
+
+  const active = a11yEl.contains(document.activeElement) ? document.activeElement : null;
+  const activeId = active ? active.dataset.id : null;
+  a11yEl.dataset.screen = data.screen || "";
+  if (helpTextEl) helpTextEl.textContent = data.help_text || "";
+  const frag = document.createDocumentFragment();
+  let refocus = null;
+  const list = Array.isArray(data.buttons) ? data.buttons : [];
+  for (let i = 0; i < list.length; i++) {
+    const item = list[i];
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.textContent = item.label;
+    btn.dataset.code = String(item.code);
+    btn.dataset.arg = String(item.arg || 0);
+    if (item.id) btn.dataset.id = item.id;
+    if (typeof item.pressed === "boolean") {
+      btn.setAttribute("aria-pressed", item.pressed ? "true" : "false");
+    }
+    if (item.disabled) {
+      btn.disabled = true;
+      btn.setAttribute("aria-disabled", "true");
+    }
+    btn.addEventListener("click", () => {
+      if (item.disabled) return;
+      sendAction(item.code, item.arg || 0);
+    });
+    if (activeId && item.id === activeId && !item.disabled) {
+      refocus = btn;
+    }
+    frag.appendChild(btn);
+  }
+  a11yEl.textContent = "";
+  a11yEl.appendChild(frag);
+  if (refocus) refocus.focus();
+  else if (active) reportFocus(0, 0);
+  if (data.announce) announceLive(data.announce);
+}
+
+a11yEl.addEventListener("focusin", (e) => {
+  const b = e.target;
+  if (b && b.dataset && b.dataset.code) reportFocus(+b.dataset.code, +(b.dataset.arg || 0));
+});
+a11yEl.addEventListener("focusout", (e) => {
+  if (!a11yEl.contains(e.relatedTarget)) reportFocus(0, 0);
+});
+
+// Capture-phase keyboard routing for configurable bindings and modal isolation
+window.addEventListener("keydown", (e) => {
+  if (settings.isCapturing()) {
+    return; // Let newborg-settings.js capture or cancel on document capture phase
+  }
+  if (settings.isOpen()) {
+    if (settings.matchesAction(e, "settings") && !e.repeat) {
+      e.preventDefault();
+      e.stopPropagation();
+      settings.close();
+      return;
+    }
+    if (e.target === canvas || e.target === document.body || e.target === document.documentElement) {
+      e.stopPropagation();
+    }
+    return;
+  }
+  if (settings.matchesAction(e, "settings")) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!e.repeat) settings.toggle();
+    return;
+  }
+  if (settings.matchesAction(e, "mute")) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!e.repeat) settings.setMuted(!settings.getAudio().muted);
+    return;
+  }
+  if (settings.matchesAction(e, "plunger")) {
+    if (a11yEl.contains(e.target)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    heldPlungerCodes.add(e.code);
+    setPlungerHeld(true);
+  }
+}, true);
+
+window.addEventListener("keyup", (e) => {
+  if (settings.isCapturing()) {
+    e.stopPropagation();
+    return;
+  }
+  if (settings.isOpen()) {
+    if (e.target === canvas || e.target === document.body || e.target === document.documentElement) {
+      e.stopPropagation();
+    }
+    return;
+  }
+  if (settings.matchesAction(e, "settings") || settings.matchesAction(e, "mute")) {
+    e.preventDefault();
+    e.stopPropagation();
+    return;
+  }
+  if (settings.matchesAction(e, "plunger")) {
+    if (a11yEl.contains(e.target)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    heldPlungerCodes.delete(e.code);
+    setPlungerHeld(heldPlungerCodes.size > 0);
+  }
+}, true);
+
+window.addEventListener("blur", clearPlunger);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) clearPlunger();
+});
+
+const params = new URLSearchParams(location.search);
+if (params.get("debug") === "1") {
+  const boardMap = { classic_j350: 0, j350: 0, vintage_150: 1, lusto: 1, kultakarsina: 2, salon: 2, pikkufortuna: 3, sprint: 3 };
+  window.__fortuna_settings = settings;
+  window.__fortuna_debug = {
+    shoot(power) {
+      if (!window.wasm_exports) return;
+      const p = typeof power === "number" ? Math.round(Math.max(0, Math.min(1, power)) * 1000) : 650;
+      window.wasm_exports.fortuna_debug_cmd(1, p);
+    },
+    holdPower(power) {
+      if (!window.wasm_exports) return;
+      window.wasm_exports.fortuna_debug_cmd(10, Math.round(Math.max(0, Math.min(1, +power || 0)) * 1000));
+    },
+    setBoard(idx) {
+      if (!window.wasm_exports) return;
+      const resolved = typeof idx === "string" ? (boardMap[idx.toLowerCase()] || 0) : (idx | 0);
+      window.wasm_exports.fortuna_debug_cmd(2, resolved);
+    },
+    startGame() {
+      if (window.wasm_exports) window.wasm_exports.fortuna_debug_cmd(3, 0);
+    },
+    openHelp() {
+      if (window.wasm_exports) window.wasm_exports.fortuna_debug_cmd(4, 1);
+    },
+    openScores() {
+      if (window.wasm_exports) window.wasm_exports.fortuna_debug_cmd(5, 1);
+    },
+    closeModal() {
+      if (window.wasm_exports) window.wasm_exports.fortuna_debug_cmd(4, 0);
+    },
+    openSettings(tab) {
+      settings.open(tab);
+    },
+    setMode(players, aiMask, aiDiff) {
+      if (!window.wasm_exports) return;
+      const p = Math.max(1, Math.min(4, players | 0));
+      const m = (aiMask | 0) & 0xF;
+      const d = typeof aiDiff === "number" ? (aiDiff & 0x3) : 1;
+      window.wasm_exports.fortuna_debug_cmd(6, p | (m << 4) | (d << 8));
+    },
+    setSeed(s) {
+      if (window.wasm_exports) window.wasm_exports.fortuna_debug_cmd(7, s | 0);
+    },
+    fastForward(ticks) {
+      if (window.wasm_exports) window.wasm_exports.fortuna_debug_cmd(8, Math.max(0, ticks | 0));
+    },
+    clearScores() {
+      try { localStorage.removeItem("fortuna-highscores-v1"); } catch {}
+      if (window.wasm_exports) window.wasm_exports.fortuna_debug_cmd(9, 0);
+    },
+    getState() {
+      if (!window.wasm_exports || typeof window.wasm_exports.fortuna_state_json !== "function") return null;
+      const ptr = window.wasm_exports.fortuna_state_json();
+      if (!ptr) return null;
+      try { return JSON.parse(window.UTF8ToString(ptr, 65536)); } catch { return null; }
+    },
+  };
+}
+
+let failed = false;
+let ready = false;
+function fail(text) {
+  if (failed || ready) return;
+  failed = true;
+  msg.textContent = "";
+  errBox.style.display = "block";
+  errBox.textContent = "";
+  const p = document.createElement("div");
+  p.textContent = text;
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "btn";
+  btn.textContent = "Reload";
+  btn.addEventListener("click", () => location.reload());
+  errBox.appendChild(p);
+  errBox.appendChild(btn);
+}
+window.addEventListener("error", (e) => { if (!ready) fail("The game failed to start: " + (e.message || "script error")); });
+window.addEventListener("unhandledrejection", (e) => { if (!ready) fail("The game failed to start: " + (e.reason && e.reason.message || e.reason)); });
+
+const probe = document.createElement("canvas");
+const hasGL = !!(window.WebGLRenderingContext && (probe.getContext("webgl") || probe.getContext("experimental-webgl")));
+if (!hasGL) {
+  fail("Sorry — Fortuna needs WebGL, which is unavailable or disabled in this browser. Try enabling hardware acceleration or another browser.");
+} else {
+  window.alert = (t) => fail(String(t));
+
+  const realDpr = window.devicePixelRatio || 1;
+  try { Object.defineProperty(window, "devicePixelRatio", { get: () => Math.min(realDpr, 2) }); } catch {}
+
+  canvas.addEventListener("pointerdown", () => canvas.focus());
+  wrapEl.addEventListener("keydown", (e) => { if (e.key === "Tab") e.stopPropagation(); }, true);
+
+  const script = (src) => new Promise((res, rej) => {
+    const s = document.createElement("script");
+    s.src = src;
+    s.onload = res;
+    s.onerror = () => rej(new Error("could not load " + src));
+    document.body.appendChild(s);
+  });
+
+  const fetchWasm = (url) => fetch(url).then((r) => {
+    if (!r.ok) throw new Error("HTTP " + r.status + " for " + url);
+    const total = +r.headers.get("content-length") || 0;
+    if (!r.body || !window.ReadableStream) return r.arrayBuffer();
+    const reader = r.body.getReader();
+    const chunks = [];
+    let got = 0;
+    const pump = () => reader.read().then((x) => {
+      if (x.done) return;
+      chunks.push(x.value);
+      got += x.value.length;
+      msg.textContent = total ? "Loading " + Math.min(99, Math.floor(got * 100 / total)) + "%" : "Loading " + Math.round(got / 1024) + " KB";
+      return pump();
+    });
+    return pump().then(() => {
+      const buf = new Uint8Array(got);
+      let o = 0;
+      chunks.forEach((c) => { buf.set(c, o); o += c.length; });
+      return buf.buffer;
+    });
+  });
+
+  const fortunaPlugin = () => {
+    const str = (p, l) => window.UTF8ToString(p, l);
+    window.miniquad_add_plugin({
       name: "fortuna",
       version: 1,
-      register_plugin: function(io){
-        io.env.fortuna_log = function(p, l){ console.log(str(p, l)); };
-        io.env.fortuna_store_set = function(kp, kl, vp, vl){ try { localStorage.setItem(str(kp, kl), str(vp, vl)); } catch (e) {} };
-        io.env.fortuna_store_remove = function(kp, kl){ try { localStorage.removeItem(str(kp, kl)); } catch (e) {} };
-        io.env.fortuna_store_get = function(kp, kl, buf, len){
-          var v = null;
-          try { v = localStorage.getItem(str(kp, kl)); } catch (e) {}
+      register_plugin(io) {
+        io.env.fortuna_log = (p, l) => console.log(str(p, l));
+        io.env.fortuna_store_set = (kp, kl, vp, vl) => { try { localStorage.setItem(str(kp, kl), str(vp, vl)); } catch {} };
+        io.env.fortuna_store_remove = (kp, kl) => { try { localStorage.removeItem(str(kp, kl)); } catch {} };
+        io.env.fortuna_store_get = (kp, kl, buf, len) => {
+          let v = null;
+          try { v = localStorage.getItem(str(kp, kl)); } catch {}
           if (v === null) return -1;
-          var bytes = new TextEncoder().encode(v);
-          var n = Math.min(bytes.length, len);
-          new Uint8Array(wasm_memory.buffer, buf, n).set(bytes.subarray(0, n));
+          const bytes = new TextEncoder().encode(v);
+          const n = Math.min(bytes.length, len);
+          new Uint8Array(window.wasm_memory.buffer, buf, n).set(bytes.subarray(0, n));
           return n;
         };
-        io.env.fortuna_date_str = function(buf, len){
-          var d = new Date().toISOString().slice(0, 10);
-          var bytes = new TextEncoder().encode(d);
-          var n = Math.min(bytes.length, len);
-          new Uint8Array(wasm_memory.buffer, buf, n).set(bytes.subarray(0, n));
+        io.env.fortuna_date_str = (buf, len) => {
+          const d = new Date().toISOString().slice(0, 10);
+          const bytes = new TextEncoder().encode(d);
+          const n = Math.min(bytes.length, len);
+          new Uint8Array(window.wasm_memory.buffer, buf, n).set(bytes.subarray(0, n));
           return n;
         };
-        io.env.fortuna_sync = function(p, l){ fortuna_sync(str(p, l)); };
-        io.env.fortuna_dark_mode = function(){ return isDark ? 1 : 0; };
-        io.env.fortuna_reduced_motion = function(){ return isReducedMotion ? 1 : 0; };
-        io.env.fortuna_ready = function(){
+        io.env.fortuna_sync = (p, l) => fortuna_sync(str(p, l));
+        io.env.fortuna_dark_mode = () => (isDark ? 1 : 0);
+        io.env.fortuna_reduced_motion = () => (isReducedMotion ? 1 : 0);
+        io.env.fortuna_open_settings = () => settings.open();
+        io.env.fortuna_ready = () => {
           ready = true;
+          syncSettingsToWasm(settings.getState());
           loadEl.classList.add("done");
           loadEl.setAttribute("aria-hidden", "true");
-          setTimeout(function(){ loadEl.style.display = "none"; }, 250);
+          setTimeout(() => { loadEl.style.display = "none"; }, 250);
           canvas.focus();
         };
-      }
+      },
     });
-  }
+  };
 
-  function start(){
+  const start = () => {
     msg.textContent = "Loading 0%";
     window.register_plugin = undefined;
-    Promise.all([fetchWasm("fortuna.wasm"), script("mq_js_bundle.js")]).then(function(res){
+    Promise.all([fetchWasm("fortuna.wasm"), script("mq_js_bundle.js")]).then((res) => {
       msg.textContent = "Starting…";
       fortunaPlugin();
-      var url = URL.createObjectURL(new Blob([res[0]], { type: "application/wasm" }));
-      load(url);
-      setTimeout(function(){ if (!ready) fail("The game is taking unusually long to start. Your browser may not support WebAssembly or WebGL."); }, 20000);
-    }).catch(function(e){ fail("Could not load the game: " + e.message); });
-  }
-  requestAnimationFrame(function(){ setTimeout(start, 0); });
-})();
+      const url = URL.createObjectURL(new Blob([res[0]], { type: "application/wasm" }));
+      window.load(url);
+      setTimeout(() => {
+        if (!ready) fail("The game is taking unusually long to start. Your browser may not support WebAssembly or WebGL.");
+      }, 20000);
+    }).catch((e) => fail("Could not load the game: " + e.message));
+  };
+  requestAnimationFrame(() => setTimeout(start, 0));
+}
 </script>
 </body>
 </html>

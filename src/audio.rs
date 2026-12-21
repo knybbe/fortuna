@@ -42,6 +42,7 @@ struct SoundBank {
 
 pub struct AudioEngine {
     pub muted: bool,
+    pub volume: f32,
     started: bool,
     last_nail_time: f64,
     last_wall_time: f64,
@@ -54,6 +55,7 @@ impl AudioEngine {
     pub fn new(muted: bool) -> Self {
         Self {
             muted,
+            volume: 0.8,
             started: false,
             last_nail_time: -1.0,
             last_wall_time: -1.0,
@@ -102,6 +104,10 @@ impl AudioEngine {
         self.muted = muted;
     }
 
+    pub fn set_volume(&mut self, vol: f32) {
+        self.volume = vol.clamp(0.0, 1.0);
+    }
+
     pub fn play_physics_event(&mut self, ev: &PhysicsEvent, now: f64) {
         match *ev {
             PhysicsEvent::StickLaunch { power } => self.play(Sfx::StickClack(power), now),
@@ -127,7 +133,7 @@ impl AudioEngine {
     }
 
     pub fn play(&mut self, sfx: Sfx, now: f64) {
-        if self.muted {
+        if self.muted || self.volume <= 0.001 {
             return;
         }
         // Rate-limit rapid cascade impacts so polyphony stays clean and crisp
@@ -190,7 +196,7 @@ impl AudioEngine {
                 snd,
                 PlaySoundParams {
                     looped: false,
-                    volume: vol,
+                    volume: (vol * self.volume).clamp(0.0, 1.0),
                 },
             );
         }

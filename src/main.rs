@@ -20,8 +20,9 @@ use crate::ui::{
     draw_scores_modal, draw_title_screen, prewarm_font_atlas, sync_a11y_if_changed, AiDifficulty,
     FloatingPopup, HitButton, Modal, PlayerSeat, Screen, SeatKind, Theme, UiDrawContext,
     ACT_BACK_TO_SETUP, ACT_CLOSE_MODAL, ACT_CYCLE_SEAT_DIFF, ACT_OPEN_HELP, ACT_OPEN_SCORES,
-    ACT_PLAY, ACT_RESTART_MATCH, ACT_SCORES_TAB, ACT_SELECT_BOARD, ACT_SET_PLAYER_COUNT,
-    ACT_SHOOT_MEDIUM, ACT_SKIP_AI, ACT_TOGGLE_MUTE, ACT_TOGGLE_SEAT_AI, GIT_SHA, VERSION,
+    ACT_OPEN_SETTINGS, ACT_PLAY, ACT_RESTART_MATCH, ACT_SCORES_TAB, ACT_SELECT_BOARD,
+    ACT_SET_PLAYER_COUNT, ACT_SHOOT_MEDIUM, ACT_SKIP_AI, ACT_TOGGLE_MUTE, ACT_TOGGLE_SEAT_AI,
+    GIT_SHA, VERSION,
 };
 
 const UI_FONT_BYTES: &[u8] = include_bytes!("fonts/ui-regular.ttf");
@@ -59,6 +60,23 @@ pub fn refresh_state_json_sync() {
     }
 }
 
+pub fn set_muted_sync(muted: bool) {
+    if let Ok(mut guard) = CORE.lock() {
+        if let Some(core) = guard.as_mut() {
+            core.muted = muted;
+            save_muted(muted);
+        }
+    }
+}
+
+pub fn set_volume_sync(vol: f32) {
+    if let Ok(mut guard) = CORE.lock() {
+        if let Some(core) = guard.as_mut() {
+            core.volume = vol.clamp(0.0, 1.0);
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 struct DragGesture {
     start_pos: Vec2,
@@ -78,12 +96,14 @@ struct GameCore {
     sim: TurnSim,
     scores: HighScoreBook,
     muted: bool,
+    volume: f32,
 
     // Interactive shot charging & AI state
     drag: Option<DragGesture>,
     key_charging: bool,
     key_charge_phase: f32,
     key_charge_power: f32,
+    prev_plunger_held: bool,
     debug_hold_power: f32,
     has_shot_once: bool,
 
@@ -140,10 +160,12 @@ impl GameCore {
             sim,
             scores,
             muted,
+            volume: 0.8,
             drag: None,
             key_charging: false,
             key_charge_phase: 0.0,
             key_charge_power: 0.0,
+            prev_plunger_held: false,
             debug_hold_power: 0.0,
             has_shot_once: false,
             ai_pull_timer: 0.0,
@@ -469,6 +491,12 @@ impl GameCore {
                 self.modal = Modal::Help;
                 self.announce_queue = Some(String::from("Rules and controls opened."));
             }
+            ACT_OPEN_SETTINGS => {
+                self.drag = None;
+                self.key_charging = false;
+                self.key_charge_power = 0.0;
+                platform::open_settings();
+            }
             ACT_OPEN_SCORES => {
                 self.modal = Modal::HighScores(self.selected_board);
                 self.announce_queue = Some(String::from("High scores opened."));
@@ -774,8 +802,9 @@ async fn main() {
                 // Step physics, AI, and turn state
                 core.advance_gameplay(dt);
 
-                // Sync mute state & play pending synthesised audio effects
+                // Sync mute state & volume, play pending synthesised audio effects
                 audio.set_muted(core.muted);
+                audio.set_volume(core.volume);
                 for sfx in core.pending_sfx.drain(..) {
                     audio.play(sfx, now);
                 }
@@ -832,7 +861,7 @@ async fn main() {
                             core.sim.can_shoot(),
                             pull_p,
                             core.has_shot_once,
-                            core.ai_fast_forward || is_key_down(KeyCode::Space),
+                            core.ai_fast_forward || platform::plunger_held(),
                             &core.status_line,
                             &core.popups,
                             core.muted,
@@ -873,12 +902,15 @@ async fn main() {
                     (Screen::Playing, _) => "playing",
                 };
                 let help_summary =
-                    "Swipe up the right ramp or hold Space to shoot marbles. H for rules, L for high scores, M to mute.";
+                    "Swipe up the right ramp or hold Space to shoot marbles. Escape for Settings, 0 to mute, H for rules, L for high scores.";
                 sync_a11y_if_changed(
                     &mut last_a11y_sig,
                     screen_id,
                     help_summary,
                     &mut core.announce_queue,
+                    core.selected_board,
+                    crate::physics::current_tilt(),
+                    core.muted,
                     &hit_buttons,
                 );
             }
@@ -894,6 +926,19 @@ async fn main() {
 }
 
 fn handle_keyboard_input(core: &mut GameCore, dt: f32) {
+    if platform::input_blocked() {
+        core.key_charging = false;
+        core.key_charge_power = 0.0;
+        core.prev_plunger_held = false;
+        return;
+    }
+
+    let native_plunger = !cfg!(target_arch = "wasm32")
+        && (is_key_down(KeyCode::Space) || is_key_down(KeyCode::Enter) || is_key_down(KeyCode::Up));
+    let plunger_held = platform::plunger_held() || native_plunger;
+    let plunger_pressed = plunger_held && !core.prev_plunger_held;
+    core.prev_plunger_held = plunger_held;
+
     // Global hotkeys
     if is_key_pressed(KeyCode::M) {
         core.apply_ui_action(ACT_TOGGLE_MUTE, 0);
@@ -919,7 +964,7 @@ fn handle_keyboard_input(core: &mut GameCore, dt: f32) {
         }
         return;
     }
-    if is_key_pressed(KeyCode::Escape) {
+    if !cfg!(target_arch = "wasm32") && is_key_pressed(KeyCode::Escape) {
         if core.modal != Modal::None {
             core.apply_ui_action(ACT_CLOSE_MODAL, 0);
         } else if core.screen == Screen::Playing {
@@ -934,7 +979,7 @@ fn handle_keyboard_input(core: &mut GameCore, dt: f32) {
 
     // Modal shortcuts
     if core.modal != Modal::None {
-        if is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::Space) {
+        if plunger_pressed {
             if core.modal == Modal::MatchSummary {
                 core.apply_ui_action(ACT_RESTART_MATCH, 0);
             } else {
@@ -946,9 +991,7 @@ fn handle_keyboard_input(core: &mut GameCore, dt: f32) {
 
     // Title screen shortcuts
     if core.screen == Screen::Title {
-        if platform::focused().is_none()
-            && (is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::Space))
-        {
+        if platform::focused().is_none() && plunger_pressed {
             core.apply_ui_action(ACT_PLAY, 0);
         }
         if is_key_pressed(KeyCode::Key1) {
@@ -966,16 +1009,15 @@ fn handle_keyboard_input(core: &mut GameCore, dt: f32) {
     // In-game controls
     let is_ai = core.seats[core.current_player].kind.is_ai();
     if is_ai {
-        // Holding Space speeds up AI turn (2.5x)
-        if is_key_pressed(KeyCode::Space) {
+        // Holding plunger speeds up AI turn (2.5x)
+        if plunger_pressed {
             core.ai_fast_forward = true;
         }
         return;
     }
 
-    // Human turn: hold Space / Enter / ArrowUp to charge shot power, release to shoot!
-    let charge_held = platform::focused().is_none()
-        && (is_key_down(KeyCode::Space) || is_key_down(KeyCode::Enter) || is_key_down(KeyCode::Up));
+    // Human turn: hold bound plunger key to charge shot power, release to shoot!
+    let charge_held = platform::focused().is_none() && plunger_held;
 
     if charge_held && core.sim.can_shoot() {
         if !core.key_charging {
@@ -1003,6 +1045,10 @@ fn handle_pointer_input(
     sw: f32,
     now: f64,
 ) {
+    if platform::input_blocked() {
+        core.drag = None;
+        return;
+    }
     let pos: Vec2 = mouse_position().into();
 
     if is_mouse_button_pressed(MouseButton::Left) {

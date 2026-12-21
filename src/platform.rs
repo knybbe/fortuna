@@ -16,10 +16,15 @@ pub fn update_state_json_cache(json: String) {
 #[cfg(target_arch = "wasm32")]
 mod imp {
     use super::STATE_JSON_CACHE;
+    use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
     use std::sync::Mutex;
 
     static PENDING_ACTIONS: Mutex<Vec<(i32, i32)>> = Mutex::new(Vec::new());
     static FOCUS: Mutex<(i32, i32)> = Mutex::new((0, 0));
+    static PLUNGER_HELD: AtomicBool = AtomicBool::new(false);
+    static INPUT_BLOCKED: AtomicBool = AtomicBool::new(false);
+    /// 0 = system, 1 = light, 2 = dark
+    static THEME_OVERRIDE: AtomicI32 = AtomicI32::new(0);
 
     #[no_mangle]
     pub extern "C" fn fortuna_crate_version() -> u32 {
@@ -31,6 +36,35 @@ mod imp {
         if let Ok(mut q) = PENDING_ACTIONS.lock() {
             q.push((code, arg));
         }
+    }
+
+    #[no_mangle]
+    pub extern "C" fn fortuna_set_plunger(held: i32) {
+        PLUNGER_HELD.store(held != 0, Ordering::Relaxed);
+    }
+
+    #[no_mangle]
+    pub extern "C" fn fortuna_set_blocked(blocked: i32) {
+        let is_blocked = blocked != 0;
+        INPUT_BLOCKED.store(is_blocked, Ordering::Relaxed);
+        if is_blocked {
+            PLUNGER_HELD.store(false, Ordering::Relaxed);
+        }
+    }
+
+    #[no_mangle]
+    pub extern "C" fn fortuna_set_muted(muted: i32) {
+        crate::set_muted_sync(muted != 0);
+    }
+
+    #[no_mangle]
+    pub extern "C" fn fortuna_set_volume(vol: f32) {
+        crate::set_volume_sync(vol);
+    }
+
+    #[no_mangle]
+    pub extern "C" fn fortuna_set_theme(mode: i32) {
+        THEME_OVERRIDE.store(mode.clamp(0, 2), Ordering::Relaxed);
     }
 
     #[no_mangle]
@@ -62,6 +96,14 @@ mod imp {
         FOCUS.lock().ok().map(|f| *f).filter(|f| f.0 != 0)
     }
 
+    pub fn plunger_held() -> bool {
+        PLUNGER_HELD.load(Ordering::Relaxed)
+    }
+
+    pub fn input_blocked() -> bool {
+        INPUT_BLOCKED.load(Ordering::Relaxed)
+    }
+
     pub fn take_actions() -> Vec<(i32, i32)> {
         PENDING_ACTIONS
             .lock()
@@ -75,6 +117,7 @@ mod imp {
         fn fortuna_ready();
         fn fortuna_dark_mode() -> i32;
         fn fortuna_reduced_motion() -> i32;
+        fn fortuna_open_settings();
         fn fortuna_store_set(kptr: *const u8, klen: u32, vptr: *const u8, vlen: u32);
         fn fortuna_store_remove(kptr: *const u8, klen: u32);
         fn fortuna_store_get(kptr: *const u8, klen: u32, buf: *mut u8, buf_len: u32) -> i32;
@@ -92,7 +135,15 @@ mod imp {
     }
 
     pub fn dark_mode() -> bool {
-        unsafe { fortuna_dark_mode() != 0 }
+        match THEME_OVERRIDE.load(Ordering::Relaxed) {
+            1 => false,
+            2 => true,
+            _ => unsafe { fortuna_dark_mode() != 0 },
+        }
+    }
+
+    pub fn open_settings() {
+        unsafe { fortuna_open_settings() }
     }
 
     pub fn reduced_motion() -> bool {
@@ -173,6 +224,16 @@ mod imp {
         false
     }
 
+    pub fn open_settings() {}
+
+    pub fn plunger_held() -> bool {
+        false
+    }
+
+    pub fn input_blocked() -> bool {
+        false
+    }
+
     pub fn reduced_motion() -> bool {
         false
     }
@@ -209,6 +270,6 @@ mod imp {
 }
 
 pub use imp::{
-    dark_mode, focused, ready, reduced_motion, store_get, store_remove, store_set, sync,
-    take_actions, today_label,
+    dark_mode, focused, input_blocked, open_settings, plunger_held, ready, reduced_motion,
+    store_get, store_remove, store_set, sync, take_actions, today_label,
 };

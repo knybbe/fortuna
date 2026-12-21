@@ -1,13 +1,43 @@
 import http from "node:http";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { chromium } = require("/workspace/saaristo/tests/e2e/node_modules/playwright");
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(HERE, "../..");
 
-const SITE_DIR = process.env.FORTUNA_SITE_DIR || "/workspace/fortuna/site";
-const SHOTS_DIR = process.env.FORTUNA_SHOTS_DIR || "/workspace/fortuna/shots-010";
+function loadPlaywright() {
+  const candidates = [
+    process.env.PLAYWRIGHT_PATH,
+    "playwright",
+    "/workspace/saaristo/tests/e2e/node_modules/playwright",
+  ].filter(Boolean);
+  for (const c of candidates) {
+    try {
+      return require(c);
+    } catch {}
+  }
+  const npxRoot = path.join(os.homedir(), ".npm", "_npx");
+  if (fs.existsSync(npxRoot)) {
+    for (const entry of fs.readdirSync(npxRoot)) {
+      const p = path.join(npxRoot, entry, "node_modules", "playwright");
+      if (fs.existsSync(p)) {
+        try {
+          return require(p);
+        } catch {}
+      }
+    }
+  }
+  throw new Error("Could not locate playwright module. Set PLAYWRIGHT_PATH or install playwright.");
+}
+
+const { chromium } = loadPlaywright();
+
+const SITE_DIR = process.env.FORTUNA_SITE_DIR || path.join(REPO_ROOT, "site");
+const SHOTS_DIR = process.env.FORTUNA_SHOTS_DIR || path.join(REPO_ROOT, "tests", "screenshots");
 const LIVE_URL = process.env.FORTUNA_LIVE_URL || "";
 
 fs.mkdirSync(SHOTS_DIR, { recursive: true });
@@ -69,8 +99,25 @@ async function checkLayout(page, label) {
 async function getState(page) {
   return page.evaluate(() => {
     if (!window.__fortuna_debug || typeof window.__fortuna_debug.getState !== "function") return null;
-    try { const v = window.__fortuna_debug.getState(); return typeof v === "string" ? JSON.parse(v) : v; } catch { return null; }
+    try {
+      const v = window.__fortuna_debug.getState();
+      return typeof v === "string" ? JSON.parse(v) : v;
+    } catch {
+      return null;
+    }
   });
+}
+
+async function waitForDialog(page, open) {
+  await page.waitForFunction(
+    (expected) => {
+      const d = document.querySelector("dialog.ngl-settings-dialog");
+      return expected ? Boolean(d && d.open) : !d || !d.open;
+    },
+    open,
+    { timeout: 5000 }
+  );
+  await page.waitForTimeout(150);
 }
 
 async function run() {
@@ -92,7 +139,200 @@ async function run() {
   const results = [];
 
   try {
-    // 1. First-five-minutes functional E2E test on phone (412x915, touch, light)
+    // 1. Settings modal, keyboard plunger, rebinding persistence, Reset Defaults
+    {
+      const ctx = await browser.newContext({
+        viewport: { width: 1440, height: 900 },
+        colorScheme: "light",
+      });
+      const page = await ctx.newPage();
+      page.on("console", (m) => { if (m.type() === "error") errors.push(`[settings-e2e console] ${m.text()}`); });
+      page.on("pageerror", (e) => errors.push(`[settings-e2e pageerror] ${e.message}`));
+
+      await page.goto(debugUrl, { waitUntil: "domcontentloaded" });
+      await waitReady(page);
+
+      // Start solo game on Classic
+      await page.evaluate(() => {
+        localStorage.removeItem("ngl_settings_fortuna");
+        localStorage.removeItem("yl:theme");
+        window.__fortuna_debug.clearScores();
+        window.__fortuna_debug.setBoard(0);
+        window.__fortuna_debug.startGame();
+      });
+      await page.waitForTimeout(250);
+      const beforeSpace = await getState(page);
+      if (!beforeSpace || beforeSpace.version !== "0.1.5") {
+        throw new Error(`Expected version 0.1.5, got ${beforeSpace && beforeSpace.version}`);
+      }
+      if (beforeSpace.board_id !== "classic_j350" || beforeSpace.board_name !== "Classic") {
+        throw new Error(`Classic board contract broken: ${JSON.stringify(beforeSpace)}`);
+      }
+      if (beforeSpace.balls_remaining !== 10) {
+        throw new Error(`Expected 10 balls before Space shot, got ${beforeSpace.balls_remaining}`);
+      }
+
+      // Keyboard Space hold/release charges and launches a marble
+      await page.locator("#glcanvas").focus();
+      await page.keyboard.down("Space");
+      await page.waitForTimeout(550);
+      const duringHold = await getState(page);
+      if (!duringHold || duringHold.power_fill <= 0.05) {
+        throw new Error(`Space hold did not charge plunger: power_fill=${duringHold && duringHold.power_fill}`);
+      }
+      await page.keyboard.up("Space");
+      await page.waitForTimeout(250);
+      const afterRelease = await getState(page);
+      if (!afterRelease || (!afterRelease.is_rolling && afterRelease.balls_remaining >= 10)) {
+        throw new Error(`Space release did not launch marble: ${JSON.stringify(afterRelease)}`);
+      }
+
+      // Escape opens unified Settings modal
+      await page.keyboard.press("Escape");
+      await waitForDialog(page, true);
+
+      const modalInfo = await page.evaluate(() => {
+        const d = document.querySelector("dialog.ngl-settings-dialog");
+        const boardSel = document.getElementById("ft-board-select");
+        const options = boardSel ? [...boardSel.options].map((o) => o.textContent) : [];
+        return {
+          text: d ? d.innerText : "",
+          subtitle: d?.querySelector(".ngl-settings-subtitle")?.textContent || "",
+          boardOptions: options,
+        };
+      });
+      if (!modalInfo.subtitle.includes("v0.1.5 Preview")) {
+        throw new Error(`Expected subtitle "v0.1.5 Preview", got "${modalInfo.subtitle}"`);
+      }
+      if (!modalInfo.boardOptions.includes("Classic")) {
+        throw new Error(`Board selector missing "Classic": ${JSON.stringify(modalInfo.boardOptions)}`);
+      }
+      if (/j350/i.test(modalInfo.text)) {
+        throw new Error(`Forbidden "J350" text found in Settings modal: ${modalInfo.text}`);
+      }
+      if (/\d+\s*%/.test(modalInfo.text)) {
+        throw new Error(`Forbidden "%" text found in Settings modal`);
+      }
+
+      // Pressing Space while Settings is open must NOT fire a marble
+      await page.evaluate(() => window.__fortuna_debug.fastForward(1500));
+      const ballsBeforeOpenSpace = (await getState(page)).balls_remaining;
+      await page.keyboard.down("Space");
+      await page.waitForTimeout(250);
+      await page.keyboard.up("Space");
+      await page.waitForTimeout(200);
+      const ballsAfterOpenSpace = (await getState(page)).balls_remaining;
+      if (ballsAfterOpenSpace !== ballsBeforeOpenSpace) {
+        throw new Error(`Space fired a shot while Settings modal was open (${ballsBeforeOpenSpace} -> ${ballsAfterOpenSpace})`);
+      }
+
+      // Open Controls tab
+      await page.getByRole("tab", { name: "Controls" }).click();
+      await page.waitForTimeout(150);
+
+      // Rebind Plunger Primary to KeyF; also verify Escape cancels capture without closing modal
+      const plungerPrimary = page.locator("button.ngl-keycap").first();
+      const origLabel = await plungerPrimary.locator(".ngl-keycap-value").textContent();
+      if (origLabel !== "Space") {
+        throw new Error(`Expected default Plunger primary keycap "Space", got "${origLabel}"`);
+      }
+      await plungerPrimary.click();
+      await page.waitForTimeout(80);
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(80);
+      const stillOpen = await page.evaluate(() => Boolean(document.querySelector("dialog.ngl-settings-dialog")?.open));
+      if (!stillOpen) {
+        throw new Error("Escape during key capture closed Settings modal instead of cancelling capture");
+      }
+
+      await plungerPrimary.click();
+      await page.waitForTimeout(80);
+      await page.keyboard.press("KeyF");
+      await page.waitForTimeout(150);
+      const reboundLabel = await plungerPrimary.locator(".ngl-keycap-value").textContent();
+      if (reboundLabel !== "F") {
+        throw new Error(`Expected rebound keycap "F", got "${reboundLabel}"`);
+      }
+
+      // Reload and verify binding persisted
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await waitReady(page);
+      await page.keyboard.press("Escape");
+      await waitForDialog(page, true);
+      await page.getByRole("tab", { name: "Controls" }).click();
+      await page.waitForTimeout(150);
+      const persistedLabel = await page.locator("button.ngl-keycap").first().locator(".ngl-keycap-value").textContent();
+      if (persistedLabel !== "F") {
+        throw new Error(`Rebound key did not persist across reload: got "${persistedLabel}"`);
+      }
+
+      // Reset Defaults restores Space
+      await page.getByRole("button", { name: "Reset Defaults" }).click();
+      await page.waitForTimeout(150);
+      const resetLabel = await page.locator("button.ngl-keycap").first().locator(".ngl-keycap-value").textContent();
+      if (resetLabel !== "Space") {
+        throw new Error(`Reset Defaults did not restore "Space": got "${resetLabel}"`);
+      }
+      const storedBindings = await page.evaluate(() => {
+        const raw = localStorage.getItem("ngl_settings_fortuna");
+        return raw ? JSON.parse(raw).bindings : null;
+      });
+      const clean = (arr) => Array.isArray(arr) ? arr.filter(Boolean) : [];
+      if (
+        !storedBindings ||
+        JSON.stringify(clean(storedBindings.plunger)) !== JSON.stringify(["Space", "ArrowDown", "Enter"]) ||
+        JSON.stringify(clean(storedBindings.settings)) !== JSON.stringify(["Escape"]) ||
+        JSON.stringify(clean(storedBindings.mute)) !== JSON.stringify(["Digit0"])
+      ) {
+        throw new Error(`Unexpected default bindings after reset: ${JSON.stringify(storedBindings)}`);
+      }
+
+      results.push({
+        test: "settings-and-keyboard",
+        powerDuringHold: duringHold.power_fill,
+        launchedViaSpace: true,
+        rebindPersisted: true,
+        resetRestoredDefaults: true,
+      });
+      await ctx.close();
+    }
+
+    // 2. Settings modal screenshots with Controls tab open (4 required variants)
+    const settingsShots = [
+      { file: "settings-phone-light.png", w: 412, h: 915, touch: true, mobile: true, scheme: "light" },
+      { file: "settings-phone-dark.png", w: 412, h: 915, touch: true, mobile: true, scheme: "dark" },
+      { file: "settings-desktop-light.png", w: 1440, h: 900, touch: false, mobile: false, scheme: "light" },
+      { file: "settings-desktop-dark.png", w: 1440, h: 900, touch: false, mobile: false, scheme: "dark" },
+    ];
+    for (const s of settingsShots) {
+      const ctx = await browser.newContext({
+        viewport: { width: s.w, height: s.h },
+        hasTouch: s.touch,
+        isMobile: s.mobile,
+        colorScheme: s.scheme,
+      });
+      const page = await ctx.newPage();
+      page.on("console", (m) => { if (m.type() === "error") errors.push(`[${s.file} console] ${m.text()}`); });
+      page.on("pageerror", (e) => errors.push(`[${s.file} pageerror] ${e.message}`));
+
+      await page.goto(debugUrl, { waitUntil: "domcontentloaded" });
+      await waitReady(page);
+      await page.evaluate(() => {
+        window.__fortuna_debug.setBoard(0);
+        window.__fortuna_debug.startGame();
+      });
+      await page.waitForTimeout(200);
+      await page.keyboard.press("Escape");
+      await waitForDialog(page, true);
+      await page.getByRole("tab", { name: "Controls" }).click();
+      await page.waitForTimeout(180);
+      await checkLayout(page, s.file);
+      await page.screenshot({ path: path.join(SHOTS_DIR, s.file) });
+      results.push({ screenshot: s.file, ok: true });
+      await ctx.close();
+    }
+
+    // 3. First-five-minutes functional E2E test on phone (412x915, touch, light)
     {
       const ctx = await browser.newContext({
         viewport: { width: 412, height: 915 },
@@ -109,7 +349,7 @@ async function run() {
       const mTitle = await checkLayout(page, "phone-412-light-title");
       await page.screenshot({ path: path.join(SHOTS_DIR, "phone-412-light-title.png") });
 
-      // Start solo game on Classic J350
+      // Start solo game on Classic
       await page.evaluate(() => {
         window.__fortuna_debug.clearScores();
         window.__fortuna_debug.setBoard(0);
@@ -117,7 +357,6 @@ async function run() {
       });
       await page.waitForTimeout(350);
       const s0 = await getState(page);
-      // Shoot 3 balls with varied powers so marbles populate the board
       for (const p of [0.58, 0.72, 0.48]) {
         await page.evaluate((pwr) => {
           window.__fortuna_debug.shoot(pwr);
@@ -126,7 +365,7 @@ async function run() {
         await page.waitForTimeout(180);
       }
       const sAfter = await getState(page);
-      await page.screenshot({ path: path.join(SHOTS_DIR, "phone-412-light-j350.png") });
+      await page.screenshot({ path: path.join(SHOTS_DIR, "phone-412-light-classic.png") });
 
       // Open Help modal
       await page.evaluate(() => window.__fortuna_debug.openHelp());
@@ -165,15 +404,15 @@ async function run() {
       results.push({
         test: "first-5-min-phone",
         titleMetrics: mTitle,
-        ballsBefore: s0?.balls_left,
-        ballsAfter: sAfter?.balls_left,
+        ballsBefore: s0?.balls_remaining,
+        ballsAfter: sAfter?.balls_remaining,
         scoreAfter: sAfter?.score,
         highScoresPersisted: Boolean(savedBeforeReload && savedBeforeReload === savedAfterReload),
       });
       await ctx.close();
     }
 
-    // 2. Full Screenshot Matrix across viewports in Light & Dark
+    // 4. Full Screenshot Matrix across 10 viewports (5 sizes x Light & Dark)
     const matrix = [
       { name: "phone-360", w: 360, h: 780, touch: true, mobile: true },
       { name: "phone-412", w: 412, h: 915, touch: true, mobile: true },
@@ -202,7 +441,7 @@ async function run() {
           await page.screenshot({ path: path.join(SHOTS_DIR, `${label}-title.png`) });
         }
 
-        // Gameplay shot on Classic J350 with 3 marbles on board
+        // Gameplay shot on Classic with 3 marbles on board
         await page.evaluate(() => {
           window.__fortuna_debug.setBoard(0);
           window.__fortuna_debug.startGame();
@@ -215,23 +454,22 @@ async function run() {
           }, p);
           await page.waitForTimeout(80);
         }
-        // Mid-pull power bar (no percentage text anywhere): hold 70% and assert the bar state
+        // Mid-pull power bar (no percentage text anywhere): hold 70% and assert bar state
         await page.evaluate(() => window.__fortuna_debug.fastForward(2400));
         await page.evaluate(() => window.__fortuna_debug.holdPower(0.7));
         await page.waitForTimeout(250);
         const stPull = await getState(page);
         if (!stPull || Math.abs(stPull.power_fill - 0.7) > 0.01) {
-          throw new Error('[' + label + '] power bar fill expected 0.7, got ' + (stPull && stPull.power_fill));
+          throw new Error("[" + label + "] power bar fill expected 0.7, got " + (stPull && stPull.power_fill));
         }
-        const pctText = await page.evaluate(() => /\d+\s*%/.test(document.body.innerText || ''));
-        if (pctText) throw new Error('[' + label + '] percentage text found in DOM');
-        await page.screenshot({ path: path.join(SHOTS_DIR, label + '-pull.png') });
+        const pctText = await page.evaluate(() => /\d+\s*%/.test(document.body.innerText || ""));
+        if (pctText) throw new Error("[" + label + "] percentage text found in DOM");
+        await page.screenshot({ path: path.join(SHOTS_DIR, label + "-pull.png") });
         await page.evaluate(() => window.__fortuna_debug.holdPower(0));
         await page.waitForTimeout(100);
         const mPlay = await checkLayout(page, label + "-play");
         await page.screenshot({ path: path.join(SHOTS_DIR, `${label}-play.png`) });
 
-        // Also capture Vintage 150 (Lusto) on desktop dark
         if (vp.name === "desktop-1440" && scheme === "dark") {
           await page.evaluate(() => {
             window.__fortuna_debug.setBoard(1);

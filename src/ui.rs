@@ -28,6 +28,7 @@ pub const ACT_SKIP_AI: i32 = 12;
 pub const ACT_SCORES_TAB: i32 = 13;
 pub const ACT_SHOOT_MEDIUM: i32 = 14;
 pub const ACT_SET_TILT: i32 = 15;
+pub const ACT_OPEN_SETTINGS: i32 = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
@@ -488,6 +489,17 @@ pub fn draw_trophy_icon(cx: f32, cy: f32, col: Color) {
     draw_line(cx - 8.5, cy + 6.8, cx + 8.5, cy + 6.8, 1.6, col);
 }
 
+pub fn draw_gear_icon(cx: f32, cy: f32, col: Color) {
+    for i in 0..6 {
+        let a = i as f32 * (std::f32::consts::TAU / 6.0);
+        let dx = a.cos() * 7.2;
+        let dy = a.sin() * 7.2;
+        draw_line(cx + dx * 0.5, cy + dy * 0.5, cx + dx, cy + dy, 3.0, col);
+    }
+    draw_circle_lines(cx, cy, 5.8, 2.2, col);
+    draw_circle(cx, cy, 2.1, col);
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn draw_title_screen(
     ctx: &UiDrawContext,
@@ -554,8 +566,21 @@ pub fn draw_title_screen(
             WHITE,
         );
 
-        // Mute button top-right of left column
+        // Settings & Mute buttons top-right of left column
         let mute_r = Rect::new(left_x + col_w - 44.0, ly, 44.0, 44.0);
+        let settings_r = Rect::new(mute_r.x - 48.0, ly, 44.0, 44.0);
+        draw_icon_btn(
+            ctx,
+            settings_r,
+            pointer,
+            ACT_OPEN_SETTINGS,
+            0,
+            "btn-settings",
+            "Open Settings",
+            None,
+            buttons,
+            |c| draw_gear_icon(settings_r.x + 22.0, settings_r.y + 22.0, c),
+        );
         draw_icon_btn(
             ctx,
             mute_r,
@@ -697,21 +722,36 @@ pub fn draw_title_screen(
     let ix = card.x + pad;
     let mut y = card.y + 26.0;
 
-    // Header: Title + Preview badge + Version + Mute icon
-    draw_crisp_text(ctx.font, "FORTUNA", ix, y + 25.0, 30.0, t.fg);
-    let tw = measure_crisp_text(ctx.font, "FORTUNA", 30.0).width;
-    let pill = Rect::new(ix + tw + 10.0, y + 6.0, 70.0, 22.0);
+    // Header: Title + Preview badge + Version + Settings + Mute icons
+    let title_fs = if inner_w < 340.0 { 25.0 } else { 30.0 };
+    draw_crisp_text(ctx.font, "FORTUNA", ix, y + 25.0, title_fs, t.fg);
+    let tw = measure_crisp_text(ctx.font, "FORTUNA", title_fs).width;
+    let pill_w = if inner_w < 340.0 { 62.0 } else { 70.0 };
+    let pill = Rect::new(ix + tw + 8.0, y + 7.0, pill_w, 22.0);
     draw_rounded_box(pill, 11.0, t.accent_red, None);
     draw_crisp_text_centered(
         ctx.font,
         "PREVIEW",
         pill.x + pill.w * 0.5,
         pill.y + pill.h * 0.5,
-        11.0,
+        if inner_w < 340.0 { 10.0 } else { 11.0 },
         WHITE,
     );
 
     let mute_r = Rect::new(ix + inner_w - 44.0, y, 44.0, 44.0);
+    let settings_r = Rect::new(mute_r.x - 48.0, y, 44.0, 44.0);
+    draw_icon_btn(
+        ctx,
+        settings_r,
+        pointer,
+        ACT_OPEN_SETTINGS,
+        0,
+        "btn-settings",
+        "Open Settings",
+        None,
+        buttons,
+        |c| draw_gear_icon(settings_r.x + 22.0, settings_r.y + 22.0, c),
+    );
     draw_icon_btn(
         ctx,
         mute_r,
@@ -1254,6 +1294,19 @@ pub fn draw_in_game_hud(
             t.muted_fg,
         );
         let mute_r = Rect::new(ix + iw - 44.0, y - 2.0, 44.0, 44.0);
+        let settings_r = Rect::new(mute_r.x - 48.0, y - 2.0, 44.0, 44.0);
+        draw_icon_btn(
+            ctx,
+            settings_r,
+            pointer,
+            ACT_OPEN_SETTINGS,
+            0,
+            "hud-settings",
+            "Open Settings",
+            None,
+            buttons,
+            |c| draw_gear_icon(settings_r.x + 22.0, settings_r.y + 22.0, c),
+        );
         draw_icon_btn(
             ctx,
             mute_r,
@@ -1437,10 +1490,10 @@ pub fn draw_in_game_hud(
             },
         );
 
-        // Right: Scores (44x44), Help ? (44x44), Mute (44x44)
+        // Right: Scores (44x44), Settings (44x44), Mute (44x44)
         let mute_r = Rect::new(bar.x + bar.w - 45.0, bar.y + 1.0, 44.0, 44.0);
-        let help_r = Rect::new(mute_r.x - 46.0, bar.y + 1.0, 44.0, 44.0);
-        let score_btn_r = Rect::new(help_r.x - 46.0, bar.y + 1.0, 44.0, 44.0);
+        let settings_r = Rect::new(mute_r.x - 46.0, bar.y + 1.0, 44.0, 44.0);
+        let score_btn_r = Rect::new(settings_r.x - 46.0, bar.y + 1.0, 44.0, 44.0);
 
         draw_icon_btn(
             ctx,
@@ -1456,17 +1509,15 @@ pub fn draw_in_game_hud(
         );
         draw_icon_btn(
             ctx,
-            help_r,
+            settings_r,
             pointer,
-            ACT_OPEN_HELP,
+            ACT_OPEN_SETTINGS,
             0,
-            "hud-help",
-            "Open Rules",
+            "hud-settings",
+            "Open Settings",
             None,
             buttons,
-            |c| {
-                draw_crisp_text_centered(ctx.font, "?", help_r.x + 22.0, help_r.y + 22.0, 17.0, c);
-            },
+            |c| draw_gear_icon(settings_r.x + 22.0, settings_r.y + 22.0, c),
         );
         draw_icon_btn(
             ctx,
@@ -1731,7 +1782,7 @@ pub fn draw_help_modal(ctx: &UiDrawContext, buttons: &mut Vec<HitButton>) {
         ),
         (
             "3. Controls & Shortcuts",
-            "Swipe up the ramp (flick) or pull the stick down & release. On keyboard, hold Space / Enter / Up Arrow and release. Hotkeys: H Rules · L Scores · M Mute · R Restart · Esc Close.",
+            "Swipe up the ramp (flick) or pull the stick down & release. On keyboard, hold Space / Down Arrow / Enter and release (rebindable in Settings). Hotkeys: Esc Settings · 0 Mute · H Rules · L Scores · R Restart.",
             false,
         ),
         ("4. Board Tilt", tilt_body.as_str(), false),
@@ -2265,6 +2316,9 @@ pub fn build_a11y_sync_json(
     screen_name: &str,
     help_text: &str,
     announce: Option<&str>,
+    board_idx: usize,
+    tilt_idx: usize,
+    muted: bool,
     buttons: &[HitButton],
 ) -> String {
     use crate::scores::push_json_escaped;
@@ -2273,7 +2327,12 @@ pub fn build_a11y_sync_json(
     push_json_escaped(&mut out, screen_name);
     out.push_str("\",\"help_text\":\"");
     push_json_escaped(&mut out, help_text);
-    out.push('"');
+    out.push_str("\",\"board_idx\":");
+    out.push_str(&board_idx.to_string());
+    out.push_str(",\"tilt_idx\":");
+    out.push_str(&tilt_idx.to_string());
+    out.push_str(",\"muted\":");
+    out.push_str(if muted { "true" } else { "false" });
     if let Some(msg) = announce {
         if !msg.is_empty() {
             out.push_str(",\"announce\":\"");
@@ -2307,14 +2366,18 @@ pub fn build_a11y_sync_json(
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn sync_a11y_if_changed(
     last_sig: &mut String,
     screen_name: &str,
     help_text: &str,
     announce: &mut Option<String>,
+    board_idx: usize,
+    tilt_idx: usize,
+    muted: bool,
     buttons: &[HitButton],
 ) {
-    let mut sig = format!("{screen_name}|{help_text}|");
+    let mut sig = format!("{screen_name}|{help_text}|{board_idx}|{tilt_idx}|{muted}|");
     for b in buttons {
         sig.push_str(b.id);
         sig.push(':');
@@ -2328,7 +2391,15 @@ pub fn sync_a11y_if_changed(
     if sig != *last_sig || announce.is_some() {
         *last_sig = sig;
         let msg = announce.take();
-        let json = build_a11y_sync_json(screen_name, help_text, msg.as_deref(), buttons);
+        let json = build_a11y_sync_json(
+            screen_name,
+            help_text,
+            msg.as_deref(),
+            board_idx,
+            tilt_idx,
+            muted,
+            buttons,
+        );
         platform::sync(&json);
     }
 }
