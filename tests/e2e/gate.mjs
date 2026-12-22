@@ -162,8 +162,8 @@ async function run() {
       });
       await page.waitForTimeout(250);
       const beforeSpace = await getState(page);
-      if (!beforeSpace || beforeSpace.version !== "0.1.5") {
-        throw new Error(`Expected version 0.1.5, got ${beforeSpace && beforeSpace.version}`);
+      if (!beforeSpace || beforeSpace.version !== "0.1.6") {
+        throw new Error(`Expected version 0.1.6, got ${beforeSpace && beforeSpace.version}`);
       }
       if (beforeSpace.board_id !== "classic_j350" || beforeSpace.board_name !== "Classic") {
         throw new Error(`Classic board contract broken: ${JSON.stringify(beforeSpace)}`);
@@ -201,8 +201,8 @@ async function run() {
           boardOptions: options,
         };
       });
-      if (!modalInfo.subtitle.includes("v0.1.5 Preview")) {
-        throw new Error(`Expected subtitle "v0.1.5 Preview", got "${modalInfo.subtitle}"`);
+      if (!modalInfo.subtitle.includes("v0.1.6 Preview")) {
+        throw new Error(`Expected subtitle "v0.1.6 Preview", got "${modalInfo.subtitle}"`);
       }
       if (!modalInfo.boardOptions.includes("Classic")) {
         throw new Error(`Board selector missing "Classic": ${JSON.stringify(modalInfo.boardOptions)}`);
