@@ -1,8 +1,0 @@
-/target
-/site
-/shots-*
-/ref-*.jpg
-/gate-*.log
-/.DS_Store
-/tests/e2e/node_modules
-/tests/e2e/shots
