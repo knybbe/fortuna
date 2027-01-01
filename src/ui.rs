@@ -178,7 +178,7 @@ impl Theme {
                 card_alt: Color::from_rgba(27, 39, 61, 245),
                 card_border: Color::from_rgba(48, 74, 112, 255),
                 fg: Color::from_rgba(240, 247, 255, 255),
-                muted_fg: Color::from_rgba(156, 179, 209, 255),
+                muted_fg: Color::from_rgba(190, 208, 230, 255),
                 primary: Color::from_rgba(56, 189, 248, 255),
                 primary_fg: Color::from_rgba(9, 16, 28, 255),
                 accent_red: Color::from_rgba(224, 72, 56, 255),
@@ -195,7 +195,7 @@ impl Theme {
                 card_alt: Color::from_rgba(241, 236, 226, 250),
                 card_border: Color::from_rgba(196, 209, 228, 255),
                 fg: Color::from_rgba(13, 27, 46, 255),
-                muted_fg: Color::from_rgba(74, 95, 122, 255),
+                muted_fg: Color::from_rgba(44, 60, 82, 255),
                 primary: Color::from_rgba(3, 105, 161, 255),
                 primary_fg: Color::from_rgba(255, 255, 255, 255),
                 accent_red: Color::from_rgba(196, 48, 36, 255),
@@ -249,18 +249,26 @@ pub fn draw_crisp_text(
     color: Color,
 ) -> TextDimensions {
     let (fs, scale) = snap_font_bucket(size_px);
-    draw_text_ex(
-        text,
-        x.round(),
-        y.round(),
-        TextParams {
-            font,
-            font_size: fs,
-            font_scale: scale,
-            color,
-            ..Default::default()
-        },
-    )
+    let params = TextParams {
+        font,
+        font_size: fs,
+        font_scale: scale,
+        color,
+        ..Default::default()
+    };
+    // The UI font has a single thin weight; extra passes one device pixel apart embolden it,
+    // more for small text.
+    let nudge = 1.0 / miniquad::window::dpi_scale().clamp(1.0, 3.0);
+    let passes = if size_px < 14.0 { 2 } else { 1 };
+    for i in (1..=passes).rev() {
+        draw_text_ex(
+            text,
+            x.round() + nudge * i as f32,
+            y.round(),
+            params.clone(),
+        );
+    }
+    draw_text_ex(text, x.round(), y.round(), params)
 }
 
 pub fn draw_crisp_text_centered(

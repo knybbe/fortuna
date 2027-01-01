@@ -747,7 +747,8 @@ fn window_conf() -> Conf {
 
 #[macroquad::main(window_conf)]
 async fn main() {
-    let ui_font = load_ttf_font_from_bytes(UI_FONT_BYTES).ok();
+    let ui_font =
+        Some(load_ttf_font_from_bytes(UI_FONT_BYTES).expect("embedded ui-regular.ttf must be valid"));
     if let Some(ref f) = ui_font {
         prewarm_font_atlas(f);
     }
